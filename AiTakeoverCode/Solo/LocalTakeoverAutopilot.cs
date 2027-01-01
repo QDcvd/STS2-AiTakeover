@@ -1194,15 +1194,39 @@ internal static class LocalTakeoverAutopilot
     /// <summary>
     /// 战斗规则兜底：用 <see cref="CombatRulePlanner"/> 按战斗提示词的优先级（缺口 → 斩杀 → 格挡/虚弱 →
     /// 铺垫 → 攻击）选出当前最优的一步动作；每轮快照都会重新评估。
+    /// 药水兜底与单人同规则：仍有伤害缺口且血线危险（致死或 HP≤35%）时先喝防御/治疗药水。
     /// </summary>
     private static AgentCall BuildCombatFallback(AgentSnapshot snap)
     {
+        AgentCall? potionCall = null;
+        try
+        {
+            var manager = AiTakeoverManager.Instance;
+            var player = GetLocalPlayer();
+            var state = CombatManager.Instance?.DebugOnlyGetState();
+            if (manager != null && player != null && state != null && player.PlayerCombatState != null)
+            {
+                var live = CombatRulePlanner.FromLive(player, state, player.PlayerCombatState);
+                var liveGap = Math.Max(0, live.Incoming - live.Block);
+                var hpPct = live.MaxHp > 0 ? live.Hp * 100 / live.MaxHp : 100;
+                if (live.Hp > 0 && (liveGap >= live.Hp || (liveGap > 0 && hpPct <= 35)))
+                {
+                    var potion = DecisionValidator.TryBuildDefensivePotionFallback(player);
+                    if (potion != null && !string.IsNullOrWhiteSpace(potion.PotionName))
+                        potionCall = new AgentCall("sts2_use_potion", new JsonObject { ["potion"] = potion.PotionName });
+                }
+            }
+        }
+        catch { /* 拿不到实时状态就只用快照兜底 */ }
+
         if (snap.Json["combat"] is JsonObject combat)
         {
             var input = CombatRulePlanner.FromSnapshot(combat);
             var plan = CombatRulePlanner.Plan(input);
             if (plan.Count > 0)
             {
+                if (potionCall != null)
+                    return potionCall.Value; // 先喝药，下一轮快照再重新评估出牌
                 var args = new JsonObject { ["card"] = plan[0].CardIndex.ToString() };
                 if (plan[0].TargetIndex >= 0)
                     args["target"] = "#" + plan[0].TargetIndex;
@@ -1210,7 +1234,7 @@ internal static class LocalTakeoverAutopilot
             }
         }
 
-        return new AgentCall("sts2_end_turn", new JsonObject());
+        return potionCall ?? new AgentCall("sts2_end_turn", new JsonObject());
     }
 
     private static int FirstAliveEnemyIndex(JsonArray? enemies)

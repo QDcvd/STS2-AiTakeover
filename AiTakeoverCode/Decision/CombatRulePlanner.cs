@@ -15,8 +15,11 @@ namespace AiTakeover.AiTakeoverCode.Decision;
 /// 1. 先用程序算好的来袭伤害 / 当前格挡 / 缺口；
 /// 2. 普通战斗争取零伤：能击杀攻击者（斩杀线）→ 用格挡/虚弱补足缺口 → 药水（由调用方处理）；
 /// 3. 缺口补不上时最小化掉血，优先杀来袭伤害最高的敌人；
-/// 4. 铺垫牌（能量/抽牌/易伤/能力）先出，攻击牌其次（先易伤后输出），格挡补足后再出，X 费/低收益牌最后；
-/// 5. 每出一张牌都按剩余能量与剩余敌人重新评估。
+/// 4. 铺垫牌（能量/抽牌/易伤/力量能力）先出，攻击牌其次（先易伤后输出），格挡补足后再出，X 费/低收益牌最后；
+/// 5. 每出一张牌都按剩余能量与剩余敌人重新评估；
+/// 6. 伤害按「基础+力量」再乘易伤（×1.5 向下取整）折算；格挡按自身脆弱（×0.75 向下取整）折算；
+/// 7. 易伤牌的评分按「它能让手里其余攻击牌多打多少伤害」计算，保证先挂易伤再输出；
+/// 8. 药水由调用方处理（单人/多人兜底在致死或低血线时自动喝防御/治疗药水）。
 /// 输入既可以从实时游戏状态构建（单人兜底），也可以从 Agent 快照构建（多人托管兜底）。
 /// </summary>
 internal static class CombatRulePlanner
@@ -45,6 +48,8 @@ internal static class CombatRulePlanner
         public int Block;
         public bool Alive = true;
         public int Incoming;
+        /// <summary>目标当前是否处于易伤（受到的伤害 +50%）。</summary>
+        public bool Vulnerable;
     }
 
     internal sealed class CombatInfo
@@ -55,6 +60,8 @@ internal static class CombatRulePlanner
         public int Energy;
         public int Stars;
         public int Incoming;
+        /// <summary>自身是否处于脆弱（获得的格挡 -25%）。</summary>
+        public bool SelfFrail;
         public List<CardInfo> Hand = new();
         public List<EnemyInfo> Enemies = new();
     }
@@ -73,7 +80,8 @@ internal static class CombatRulePlanner
             MaxHp = aiPlayer.Creature?.MaxHp ?? 0,
             Block = aiPlayer.Creature?.Block ?? 0,
             Energy = combat.Energy,
-            Stars = combat.Stars
+            Stars = combat.Stars,
+            SelfFrail = HasPower(aiPlayer.Creature, "FRAIL_POWER")
         };
 
         var hand = combat.Hand?.Cards;
@@ -116,11 +124,30 @@ internal static class CombatRulePlanner
                 MaxHp = enemy.MaxHp,
                 Block = enemy.Block,
                 Alive = enemy.IsAlive,
-                Incoming = byIndex.TryGetValue(i, out var dmg) ? dmg : 0
+                Incoming = byIndex.TryGetValue(i, out var dmg) ? dmg : 0,
+                Vulnerable = HasPower(enemy, "VULNERABLE_POWER")
             });
         }
 
         return info;
+    }
+
+    /// <summary> creatures 身上是否有指定 id 的可用状态（如 FRAIL_POWER / VULNERABLE_POWER）。</summary>
+    private static bool HasPower(Creature? creature, string powerId)
+    {
+        try
+        {
+            var powers = creature?.Powers;
+            if (powers == null)
+                return false;
+            foreach (var power in powers)
+            {
+                if (power.Amount > 0 && power.Id.Entry.Equals(powerId, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+        catch { }
+        return false;
     }
 
     /// <summary>从多人托管的快照 combat 段构建输入（字段名与 AgentSnapshotBuilder 一致）。</summary>
@@ -135,6 +162,7 @@ internal static class CombatRulePlanner
             info.Block = ReadInt(player, "block");
             info.Energy = ReadInt(player, "energy");
             info.Stars = ReadInt(player, "stars");
+            info.SelfFrail = HasFrailInPowers(player["powers"]);
         }
 
         if (combat["threat"] is JsonObject threat)
@@ -178,7 +206,8 @@ internal static class CombatRulePlanner
                     MaxHp = ReadInt(enemy, "max_hp"),
                     Block = ReadInt(enemy, "block"),
                     Alive = enemy["alive"]?.GetValue<bool>() == true,
-                    Incoming = 0
+                    Incoming = 0,
+                    Vulnerable = HasVulnerableInPowers(enemy["powers"])
                 });
             }
         }
@@ -211,6 +240,30 @@ internal static class CombatRulePlanner
         return 0;
     }
 
+    /// <summary>快照 powers 数组（[{name,id,amount}]）里是否有易伤。</summary>
+    private static bool HasVulnerableInPowers(JsonNode? powersNode) =>
+        HasPowerEntryById(powersNode, "VULNERABLE_POWER");
+
+    /// <summary>快照 powers 数组里是否有脆弱。</summary>
+    private static bool HasFrailInPowers(JsonNode? powersNode) =>
+        HasPowerEntryById(powersNode, "FRAIL_POWER");
+
+    private static bool HasPowerEntryById(JsonNode? powersNode, string powerId)
+    {
+        if (powersNode is not JsonArray array)
+            return false;
+        foreach (var node in array)
+        {
+            if (node is not JsonObject entry)
+                continue;
+            var id = entry["id"]?.GetValue<string>();
+            var amount = entry["amount"] is JsonValue v && v.TryGetValue<int>(out var a) ? a : 0;
+            if (amount > 0 && id != null && id.Equals(powerId, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
     // ---- 卡牌数值估算 -------------------------------------------------------------------
 
     private static readonly Regex DamageZh = new(@"造成\s*(\d+)\s*点伤害(?:\s*(\d+)\s*次)?", RegexOptions.Compiled);
@@ -221,6 +274,8 @@ internal static class CombatRulePlanner
     private static readonly Regex EnergyEn = new(@"[Gg]ain\s+(\d+)\s+[Ee]nergy", RegexOptions.Compiled);
     private static readonly Regex DrawZh = new(@"抽\s*(\d+)\s*张牌", RegexOptions.Compiled);
     private static readonly Regex DrawEn = new(@"[Dd]raw\s+(\d+)\s+card", RegexOptions.Compiled);
+    private static readonly Regex StrengthZh = new(@"获得\s*(\d+)\s*点力量", RegexOptions.Compiled);
+    private static readonly Regex StrengthEn = new(@"[Gg]ain\s+(\d+)\s+Strength", RegexOptions.Compiled);
 
     private sealed class CardFeatures
     {
@@ -228,6 +283,7 @@ internal static class CombatRulePlanner
         public int Block;
         public int EnergyGain;
         public int Draw;
+        public int StrengthGain;
         public bool AppliesWeak;
         public bool AppliesVulnerable;
         public bool Aoe;
@@ -254,6 +310,10 @@ internal static class CombatRulePlanner
             f.Draw += ParseInt(m, 1);
         foreach (Match m in DrawEn.Matches(desc))
             f.Draw += ParseInt(m, 1);
+        foreach (Match m in StrengthZh.Matches(desc))
+            f.StrengthGain += ParseInt(m, 1);
+        foreach (Match m in StrengthEn.Matches(desc))
+            f.StrengthGain += ParseInt(m, 1);
 
         f.AppliesWeak = desc.Contains("虚弱", StringComparison.Ordinal)
                         || desc.Contains("Weak", StringComparison.OrdinalIgnoreCase);
@@ -298,6 +358,7 @@ internal static class CombatRulePlanner
         public int Block;
         public int Incoming;
         public bool Weakened;
+        public bool Vulnerable;
 
         public EnemyState(EnemyInfo info)
         {
@@ -306,10 +367,24 @@ internal static class CombatRulePlanner
             Hp = info.Hp;
             Block = info.Block;
             Incoming = info.Alive ? info.Incoming : 0;
+            Vulnerable = info.Vulnerable;
         }
 
         public int EffectiveHp => Hp + Block;
     }
+
+    /// <summary>实际伤害 =（基础伤害 + 力量）× 易伤（+50% 向下取整）。</summary>
+    private static int EffectiveDamage(int baseDamage, int strength, bool vulnerable)
+    {
+        var damage = baseDamage + strength;
+        if (damage <= 0)
+            return 0;
+        return vulnerable ? damage * 3 / 2 : damage;
+    }
+
+    /// <summary>实际格挡 = 格挡 × 脆弱（-25% 向下取整）。</summary>
+    private static int EffectiveBlock(int block, bool selfFrail)
+        => block <= 0 ? 0 : (selfFrail ? block * 3 / 4 : block);
 
     /// <summary>按提示词的优先级，规划本回合剩余能量的出牌顺序（不修改游戏状态）。</summary>
     public static List<PlannedPlay> Plan(CombatInfo input)
@@ -321,6 +396,7 @@ internal static class CombatRulePlanner
         var energy = input.Energy;
         var stars = input.Stars;
         var block = input.Block;
+        var strength = 0;
         var enemies = input.Enemies.Select(e => new EnemyState(e)).ToList();
         var hand = input.Hand.ToList();
 
@@ -343,10 +419,10 @@ internal static class CombatRulePlanner
             foreach (var card in affordable)
             {
                 var f = Analyze(card);
-                if (!TryPickTarget(card, f, enemies, gap, out var targetIdx))
+                if (!TryPickTarget(card, f, enemies, gap, strength, out var targetIdx))
                     continue;
 
-                var score = ScoreCard(card, f, targetIdx, enemies, gap);
+                var score = ScoreCard(card, f, targetIdx, enemies, gap, strength, input.SelfFrail, hand);
                 if (score > bestScore)
                 {
                     bestScore = score;
@@ -367,19 +443,23 @@ internal static class CombatRulePlanner
             stars -= bestCard.StarCost;
             hand.Remove(bestCard);
 
+            // 力量/易伤等增益先结算，后续攻击牌按新数值评估（先铺垫后输出的依据）。
+            if (bestFeatures.StrengthGain > 0)
+                strength += bestFeatures.StrengthGain;
+
             if (bestFeatures.Block > 0)
-                block += bestFeatures.Block;
+                block += EffectiveBlock(bestFeatures.Block, input.SelfFrail);
 
             if (bestFeatures.Damage > 0)
             {
                 if (bestFeatures.Aoe)
                 {
                     foreach (var enemy in enemies.Where(e => e.Alive))
-                        ApplyDamage(enemy, bestFeatures.Damage);
+                        ApplyDamage(enemy, EffectiveDamage(bestFeatures.Damage, strength, enemy.Vulnerable));
                 }
                 else if (bestTarget >= 0 && bestTarget < enemies.Count)
                 {
-                    ApplyDamage(enemies[bestTarget], bestFeatures.Damage);
+                    ApplyDamage(enemies[bestTarget], EffectiveDamage(bestFeatures.Damage, strength, enemies[bestTarget].Vulnerable));
                 }
             }
 
@@ -392,6 +472,9 @@ internal static class CombatRulePlanner
                     target.Incoming = target.Incoming * 3 / 4;
                     target.Weakened = true;
                 }
+                // 易伤：目标受到的伤害 +50%，后续攻击牌按新状态评估。
+                if (bestFeatures.AppliesVulnerable && target.Alive)
+                    target.Vulnerable = true;
             }
         }
 
@@ -414,10 +497,10 @@ internal static class CombatRulePlanner
     }
 
     /// <summary>
-    /// 给一张牌选目标：单体攻击优先能斩杀的目标（存活且血量+格挡 ≤ 估算伤害），
+    /// 给一张牌选目标：单体攻击优先能斩杀的目标（存活且血量+格挡 ≤ 实际伤害，含力量/易伤折算），
     /// 其次来袭伤害最高（并列取血量最低）；减益/虚弱牌优先选来袭伤害最高、其次血量最高。
     /// </summary>
-    private static bool TryPickTarget(CardInfo card, CardFeatures f, List<EnemyState> enemies, int gap, out int targetIdx)
+    private static bool TryPickTarget(CardInfo card, CardFeatures f, List<EnemyState> enemies, int gap, int strength, out int targetIdx)
     {
         targetIdx = -1;
 
@@ -435,7 +518,7 @@ internal static class CombatRulePlanner
         if (f.Damage > 0)
         {
             var killable = alive
-                .Where(e => f.Damage >= e.EffectiveHp)
+                .Where(e => EffectiveDamage(f.Damage, strength, e.Vulnerable) >= e.EffectiveHp)
                 .OrderByDescending(e => e.Incoming)
                 .ThenBy(e => e.EffectiveHp)
                 .FirstOrDefault();
@@ -464,31 +547,35 @@ internal static class CombatRulePlanner
         return true;
     }
 
-    private static double ScoreCard(CardInfo card, CardFeatures f, int targetIdx, List<EnemyState> enemies, int gap)
+    private static double ScoreCard(
+        CardInfo card, CardFeatures f, int targetIdx, List<EnemyState> enemies, int gap,
+        int strength, bool selfFrail, List<CardInfo> hand)
     {
         double score = 2; // 任意能打出的牌至少有基础收益，避免明明能出牌却直接结束回合
 
         var isAttack = card.Type.Equals("Attack", StringComparison.OrdinalIgnoreCase);
         var isPower = card.Type.Equals("Power", StringComparison.OrdinalIgnoreCase);
 
-        // 1. 斩杀优先：击杀攻击者会把它本回合的伤害从缺口里扣掉。
+        // 1. 斩杀优先：击杀攻击者会把它本回合的伤害从缺口里扣掉（按力量/易伤折算后的实际伤害判断）。
         if (f.Damage > 0 && targetIdx >= 0 && targetIdx < enemies.Count)
         {
             var target = enemies[targetIdx];
-            if (target.Alive && f.Damage >= target.EffectiveHp)
+            if (target.Alive && EffectiveDamage(f.Damage, strength, target.Vulnerable) >= target.EffectiveHp)
                 score += 500 + 50 * target.Incoming;
         }
         else if (f.Aoe)
         {
-            foreach (var enemy in enemies.Where(e => e.Alive && f.Damage >= e.EffectiveHp))
+            foreach (var enemy in enemies.Where(e => e.Alive
+                     && EffectiveDamage(f.Damage, strength, e.Vulnerable) >= e.EffectiveHp))
                 score += 400 + 50 * enemy.Incoming;
         }
 
-        // 2. 有掉血缺口时：格挡/虚弱按「实际能补上的缺口」计分，补满优先。
+        // 2. 有掉血缺口时：格挡/虚弱按「实际能补上的缺口」计分（自身脆弱会折损格挡），补满优先。
+        var effectiveBlock = EffectiveBlock(f.Block, selfFrail);
         if (gap > 0)
         {
-            if (f.Block > 0)
-                score += Math.Min(f.Block, gap) * 40.0;
+            if (effectiveBlock > 0)
+                score += Math.Min(effectiveBlock, gap) * 40.0;
             if (f.AppliesWeak && targetIdx >= 0 && targetIdx < enemies.Count)
             {
                 var target = enemies[targetIdx];
@@ -496,27 +583,47 @@ internal static class CombatRulePlanner
                     score += Math.Min(Math.Max(1, target.Incoming / 4), gap) * 30.0;
             }
         }
-        else if (f.Block > 0)
+        else if (effectiveBlock > 0)
         {
             // 缺口已经是 0 时格挡价值很低（提示词：不要白堆格挡）。
-            score += f.Block * 1.0;
+            score += effectiveBlock * 1.0;
         }
 
-        // 3. 铺垫牌：能量/抽牌/易伤/能力。
+        // 3. 铺垫牌：能量/抽牌/易伤/力量/能力。
         if (f.EnergyGain > 0)
             score += 80 + f.EnergyGain * 10;
         if (f.Draw > 0)
             score += 50 + f.Draw * 5;
-        if (f.AppliesVulnerable && targetIdx >= 0 && targetIdx < enemies.Count && enemies[targetIdx].Alive)
-            score += 70;
+        // 易伤：按「它能让手里其余攻击牌多打多少伤害」计分，保证先挂易伤再输出（与成功决策的顺序一致）。
+        if (f.AppliesVulnerable && targetIdx >= 0 && targetIdx < enemies.Count && enemies[targetIdx].Alive
+            && !enemies[targetIdx].Vulnerable)
+        {
+            var extraDamage = 0;
+            foreach (var other in hand)
+            {
+                if (other.Index == card.Index)
+                    continue;
+                var otherF = Analyze(other);
+                if (otherF.Damage > 0)
+                    extraDamage += Math.Min(30, otherF.Damage / 2);
+            }
+            score += 60 + Math.Min(150, extraDamage);
+        }
+        if (f.StrengthGain > 0)
+            score += f.StrengthGain * 30.0;
         if (f.AppliesWeak && gap == 0)
             score += 20;
         if (isPower)
             score += 55 + f.Block * 15;
 
-        // 4. 攻击：按估算伤害计分（易伤/虚弱/斩杀加成已在上面体现）。
+        // 4. 攻击：按力量/易伤折算后的实际伤害计分。
         if (isAttack)
-            score += f.Damage * 10.0 + (f.Damage == 0 ? 3 : 0);
+        {
+            var dealt = targetIdx >= 0 && targetIdx < enemies.Count && enemies[targetIdx].Alive
+                ? EffectiveDamage(f.Damage, strength, enemies[targetIdx].Vulnerable)
+                : EffectiveDamage(f.Damage, strength, false);
+            score += dealt * 10.0 + (dealt == 0 ? 3 : 0);
+        }
 
         // 5. 同分时更便宜的牌优先（省能量给后续牌）。
         score += Math.Max(0, 6 - card.Cost);

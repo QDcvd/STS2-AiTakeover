@@ -183,9 +183,11 @@ public class DecisionValidator
 
         var input = CombatRulePlanner.FromLive(aiPlayer, state, combat);
 
-        // 药水：只在「本回合会死」时考虑自动喝防御/治疗类药水（正常喝药仍交给模型判断）。
+        // 药水：「本回合会死」或「HP 低于 35% 且仍有伤害缺口」时自动喝防御/治疗类药水
+        // （正常喝药仍交给模型判断；规则与成功决策记录的「该喝就喝」特征一致）。
         var lethalGap = Math.Max(0, input.Incoming - input.Block);
-        if (lethalGap >= input.Hp && input.Hp > 0)
+        var hpPct = input.MaxHp > 0 ? input.Hp * 100 / input.MaxHp : 100;
+        if (input.Hp > 0 && (lethalGap >= input.Hp || (lethalGap > 0 && hpPct <= 35)))
         {
             var potionAction = TryBuildDefensivePotionFallback(aiPlayer);
             if (potionAction != null)
@@ -214,8 +216,8 @@ public class DecisionValidator
         return actions;
     }
 
-    /// <summary>致死时兜底：挑一瓶能手动使用、非敌方目标、描述里明确是防御/治疗类的药水给自己喝。</summary>
-    private static DecisionAction? TryBuildDefensivePotionFallback(Player aiPlayer)
+    /// <summary>致死/低血线兜底：挑一瓶能手动使用、非敌方目标、描述里明确是防御/治疗类的药水给自己喝。单人/多人兜底共用。</summary>
+    internal static DecisionAction? TryBuildDefensivePotionFallback(Player aiPlayer)
     {
         var potions = aiPlayer.Potions;
         if (potions == null)
