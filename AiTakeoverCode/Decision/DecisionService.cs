@@ -110,6 +110,14 @@ public class DecisionService
             if (lastResponse.IsSuccess)
                 return lastResponse;
 
+            // 非战斗决策超时不再重试：直接返回失败，让调用方立刻走兜底（选第一个/随便选一个）。
+            // 队友和单人流程都不该为一个已经超时的决策继续等待。其它错误（网络/HTTP）仍按设置重试。
+            if (IsTimeout(lastResponse))
+            {
+                MainFile.Logger.Warn("[DecisionService] 非战斗决策超时，不再重试，直接兜底");
+                return lastResponse;
+            }
+
             // 如果是因为外部取消（非超时），不重试
             if (ct.IsCancellationRequested)
                 return lastResponse;
@@ -118,6 +126,11 @@ public class DecisionService
         MainFile.Logger.Warn($"[DecisionService] 非战斗决策 {maxAttempts - 1} 次重试均失败");
         return lastResponse!;
     }
+
+    /// <summary>后端把超时映射成 "Request timed out" 之类的错误文案；统一在这里识别。</summary>
+    private static bool IsTimeout(AiResponse response)
+        => response.ErrorMessage != null
+           && response.ErrorMessage.Contains("timed out", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Sends a decision request and runs any read-only tool calls the model asks for, then re-asks.
