@@ -314,7 +314,28 @@ public class ContextBuilder
             var desc = SafeLocText(potion.DynamicDescription);
             desc = System.Text.RegularExpressions.Regex.Replace(desc, @"\[.*?\]", "");
             desc = desc.Trim();
-            if (desc.Length > 80) desc = desc[..80] + "...";
+
+            // 模组药水的动态描述可能格式化失败（只剩半句，如「失去3点生命。获得」）：
+            // 用未格式化原文补全线索，并提示模型按“过期资源”处理，别整局因为看不懂而囤着不用。
+            var incomplete = desc.Length == 0 || desc.EndsWith("获得", StringComparison.Ordinal)
+                || desc.EndsWith("获得。", StringComparison.Ordinal)
+                || desc.EndsWith("失去", StringComparison.Ordinal)
+                || desc.EndsWith("造成", StringComparison.Ordinal)
+                || desc.EndsWith("给予", StringComparison.Ordinal)
+                || desc.EndsWith("抽", StringComparison.Ordinal)
+                || desc.EndsWith("回复", StringComparison.Ordinal)
+                || desc.EndsWith("增加", StringComparison.Ordinal)
+                || desc.EndsWith("减少", StringComparison.Ordinal);
+            if (incomplete)
+            {
+                var raw = PromptTextHelper.GetRawLocText(potion.DynamicDescription);
+                raw = System.Text.RegularExpressions.Regex.Replace(raw, @"\[.*?\]", "").Trim();
+                if (!string.IsNullOrWhiteSpace(raw) && raw != desc)
+                    desc = string.IsNullOrWhiteSpace(desc) ? raw : $"{desc}（原文:{raw}）";
+                if (!desc.Contains("效果不确定", StringComparison.Ordinal))
+                    desc += " [描述可能不完整：效果不确定时按过期资源处理，关键回合可尝试使用，别整局囤着]";
+            }
+            if (desc.Length > 120) desc = desc[..120] + "...";
 
             // TargetType/Usage must be visible: 0.111 potions are nearly all AnyPlayer (target is a
             // choice), and PotionUsage.Automatic potions cannot be used by hand at all.

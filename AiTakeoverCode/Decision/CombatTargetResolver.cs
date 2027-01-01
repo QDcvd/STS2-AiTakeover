@@ -261,9 +261,19 @@ internal static class CombatTargetResolver
         if (trimmed.Length == 0)
             return false;
 
-        if (trimmed[0] == '#')
+        static string UnwrapBrackets(string value)
         {
-            if (int.TryParse(trimmed[1..], out index))
+            var t = value.Trim();
+            if (t.Length >= 2 && t[0] == '[' && t[^1] == ']')
+                t = t[1..^1].Trim();
+            return t;
+        }
+
+        // 支持 #1 / #[1] / [#1] / # 1（模型常按提示词写 #[n]）。
+        var unwrapped = UnwrapBrackets(trimmed);
+        if (unwrapped.StartsWith('#'))
+        {
+            if (int.TryParse(UnwrapBrackets(unwrapped[1..]), out index))
                 return true;
             index = -1;
             return false;
@@ -271,13 +281,13 @@ internal static class CombatTargetResolver
 
         var hash = trimmed.LastIndexOf('#');
         if (hash > 0 && hash < trimmed.Length - 1
-            && int.TryParse(trimmed[(hash + 1)..], out index))
+            && int.TryParse(UnwrapBrackets(trimmed[(hash + 1)..]), out index))
         {
             namePart = trimmed[..hash].Trim();
             return true;
         }
 
-        if (int.TryParse(trimmed, out index))
+        if (int.TryParse(unwrapped, out index))
         {
             namePart = "";
             return true;

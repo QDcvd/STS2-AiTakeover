@@ -26,6 +26,12 @@ public class DecisionValidator
         if (combat == null || state == null)
             return validActions;
 
+        // 整轮累计校验：模型一次返回多张牌时，必须按剩余能量/辉星和手牌剩余张数逐张扣减，
+        // 否则会放行「3 能量却计划 5 费」或「手牌只有 1 张防御却写两张」的方案。
+        var remainingEnergy = (int)combat.Energy;
+        var remainingStars = (int)combat.Stars;
+        var remainingHand = combat.Hand.Cards.ToList();
+
         foreach (var action in actions)
         {
             if (action.Type == "end_turn")
@@ -42,7 +48,8 @@ public class DecisionValidator
 
             if (action.Type == "play_card" && !string.IsNullOrWhiteSpace(action.CardName))
             {
-                var card = FindCardInHand(combat, action.CardName);
+                var handIndex = FindCardIndexInHand(remainingHand, action.CardName);
+                var card = handIndex >= 0 ? remainingHand[handIndex] : null;
                 if (card == null)
                 {
                     dropped?.Add($"{action.CardName}: 不在手牌");
@@ -61,6 +68,21 @@ public class DecisionValidator
                     continue;
                 }
 
+                var energyCost = card.EnergyCost != null && card.EnergyCost.CostsX
+                    ? remainingEnergy
+                    : PromptTextHelper.ResolveEnergyCost(card);
+                var starCost = Math.Max(0, card.GetStarCostWithModifiers());
+                if (energyCost > remainingEnergy)
+                {
+                    dropped?.Add($"{action.CardName}: 本轮累计能量不足（还需要 {energyCost}，剩余 {remainingEnergy}）");
+                    continue;
+                }
+                if (starCost > remainingStars)
+                {
+                    dropped?.Add($"{action.CardName}: 本轮累计辉星不足（还需要 {starCost}，剩余 {remainingStars}）");
+                    continue;
+                }
+
                 var targetCheck = ResolveTargetForCard(state, aiPlayer, card, action);
                 if (targetCheck.IsError)
                 {
@@ -68,6 +90,9 @@ public class DecisionValidator
                     continue;
                 }
 
+                remainingEnergy -= energyCost;
+                remainingStars -= starCost;
+                remainingHand.RemoveAt(handIndex);
                 validActions.Add(action);
             }
 
@@ -121,11 +146,15 @@ public class DecisionValidator
         if (combat == null || state == null) return new();
 
         var valid = new List<DecisionAction>();
+        var remainingHand = combat.Hand.Cards.ToList();
+        var remainingEnergy = (int)combat.Energy;
+        var remainingStars = (int)combat.Stars;
         foreach (var action in deferred)
         {
             if (string.IsNullOrWhiteSpace(action.CardName)) continue;
 
-            var card = FindCardInHand(combat, action.CardName);
+            var handIndex = FindCardIndexInHand(remainingHand, action.CardName);
+            var card = handIndex >= 0 ? remainingHand[handIndex] : null;
             if (card == null)
             {
                 dropped?.Add($"{action.CardName}: 不在手牌（延迟动作）");
@@ -137,6 +166,21 @@ public class DecisionValidator
                 continue;
             }
 
+            var energyCost = card.EnergyCost != null && card.EnergyCost.CostsX
+                ? remainingEnergy
+                : PromptTextHelper.ResolveEnergyCost(card);
+            var starCost = Math.Max(0, card.GetStarCostWithModifiers());
+            if (energyCost > remainingEnergy)
+            {
+                dropped?.Add($"{action.CardName}: 本轮累计能量不足（延迟动作，还需要 {energyCost}，剩余 {remainingEnergy}）");
+                continue;
+            }
+            if (starCost > remainingStars)
+            {
+                dropped?.Add($"{action.CardName}: 本轮累计辉星不足（延迟动作，还需要 {starCost}，剩余 {remainingStars}）");
+                continue;
+            }
+
             var targetCheck = ResolveTargetForCard(state, aiPlayer, card, action);
             if (targetCheck.IsError)
             {
@@ -144,6 +188,9 @@ public class DecisionValidator
                 continue;
             }
 
+            remainingEnergy -= energyCost;
+            remainingStars -= starCost;
+            remainingHand.RemoveAt(handIndex);
             valid.Add(action);
         }
         return valid;
@@ -151,12 +198,21 @@ public class DecisionValidator
 
     private CardModel? FindCardInHand(PlayerCombatState combat, string cardName)
     {
-        return combat.Hand.Cards.FirstOrDefault(c =>
+        var index = FindCardIndexInHand(combat.Hand.Cards, cardName);
+        return index >= 0 ? combat.Hand.Cards[index] : null;
+    }
+
+    private static int FindCardIndexInHand(IReadOnlyList<CardModel> cards, string cardName)
+    {
+        for (var i = 0; i < cards.Count; i++)
         {
+            var c = cards[i];
             var title = c.Title ?? c.Id.Entry;
-            return title.Contains(cardName, System.StringComparison.OrdinalIgnoreCase)
-                || c.Id.Entry.Contains(cardName, System.StringComparison.OrdinalIgnoreCase);
-        });
+            if (title.Contains(cardName, System.StringComparison.OrdinalIgnoreCase)
+                || c.Id.Entry.Contains(cardName, System.StringComparison.OrdinalIgnoreCase))
+                return i;
+        }
+        return -1;
     }
 
     /// <summary>

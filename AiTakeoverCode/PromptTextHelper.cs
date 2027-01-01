@@ -40,6 +40,13 @@ internal static class PromptTextHelper
         }, fallback);
     }
 
+    /// <summary>原文（未格式化）的 LocString 文本；动态描述格式化残缺时用来补全线索。</summary>
+    public static string GetRawLocText(LocString? loc)
+    {
+        if (loc == null) return "";
+        return OnMainThread(() => TryGet(() => loc.GetRawText()) ?? "", "");
+    }
+
     public static string ResolveCardDescription(CardModel? card, PileType pile = PileType.Hand, string fallback = "")
     {
         if (card == null) return fallback;
