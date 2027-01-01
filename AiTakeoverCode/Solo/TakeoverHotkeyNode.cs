@@ -1,4 +1,5 @@
 using Godot;
+using AiTakeover.AiTakeoverCode.Localization;
 using AiTakeover.AiTakeoverCode.Settings;
 
 namespace AiTakeover.AiTakeoverCode.Solo;
@@ -13,6 +14,9 @@ public sealed partial class TakeoverHotkeyNode : Node
 {
     public const string DefaultHotkey = "F1";
 
+    private Label? _banner;
+    private ulong _bannerHideAtMs;
+
     /// <summary>Attaches one hotkey node under the game root. 挂载快捷键节点。</summary>
     public static void EnsureAttached(Node gameRoot)
     {
@@ -23,6 +27,54 @@ public sealed partial class TakeoverHotkeyNode : Node
         }
 
         gameRoot.AddChild(new TakeoverHotkeyNode { Name = "AiTakeoverHotkey" });
+    }
+
+    public override void _Ready()
+    {
+        // 屏幕上方居中的提示条：按快捷键切换时告诉玩家当前是开还是关。
+        var layer = new CanvasLayer { Name = "AiTakeoverHotkeyBanner", Layer = 100 };
+        AddChild(layer);
+
+        var label = new Label
+        {
+            Name = "BannerLabel",
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        label.AnchorLeft = 0f;
+        label.AnchorRight = 1f;
+        label.AnchorTop = 0f;
+        label.AnchorBottom = 0f;
+        label.OffsetLeft = 0f;
+        label.OffsetRight = 0f;
+        label.OffsetTop = 88f;
+        label.OffsetBottom = 150f;
+        label.AddThemeFontSizeOverride("font_size", 30);
+        label.AddThemeColorOverride("font_color", Colors.White);
+        label.AddThemeColorOverride("font_outline_color", Colors.Black);
+        label.AddThemeConstantOverride("outline_size", 8);
+        layer.AddChild(label);
+        _banner = label;
+    }
+
+    public override void _Process(double delta)
+    {
+        if (_banner == null || !GodotObject.IsInstanceValid(_banner) || !_banner.Visible)
+            return;
+        if (Time.GetTicksMsec() >= _bannerHideAtMs)
+            _banner.Visible = false;
+    }
+
+    private void ShowBanner(string text, Color color)
+    {
+        if (_banner == null || !GodotObject.IsInstanceValid(_banner))
+            return;
+        _banner.Text = text;
+        _banner.AddThemeColorOverride("font_color", color);
+        _banner.Visible = true;
+        _bannerHideAtMs = Time.GetTicksMsec() + 2400;
     }
 
     public override void _UnhandledKeyInput(InputEvent @event)
@@ -41,7 +93,7 @@ public sealed partial class TakeoverHotkeyNode : Node
         GetViewport()?.SetInputAsHandled();
     }
 
-    private static void Toggle()
+    private void Toggle()
     {
         try
         {
@@ -55,6 +107,11 @@ public sealed partial class TakeoverHotkeyNode : Node
             MainFile.Logger.Info($"[Hotkey] 切换 AI 托管 → {state}（键位 {settings.TakeoverHotkey}）");
             AiTakeoverManager.Instance?.AiLog?.Log("SYSTEM",
                 $"快捷键 {settings.TakeoverHotkey}：AI 托管已{(settings.EnableAiTakeover ? "开启" : "关闭")}");
+
+            if (settings.EnableAiTakeover)
+                ShowBanner(AiLoc.T("toast.hotkey_takeover_on", "AI takeover enabled"), new Color(0.55f, 1f, 0.6f));
+            else
+                ShowBanner(AiLoc.T("toast.hotkey_takeover_off", "AI takeover disabled"), new Color(1f, 0.68f, 0.42f));
         }
         catch (Exception ex)
         {

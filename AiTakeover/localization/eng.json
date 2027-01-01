@@ -153,5 +153,7 @@
   "settings.agent.restart.button": "Restart",
   "settings.agent.restart.desc": "Apply the port/token changes immediately and rebind the bridge.",
   "settings.solo.hotkey": "Toggle hotkey",
-  "settings.solo.hotkey.desc": "Global hotkey that toggles AI takeover, e.g. F1, F2, H or Ctrl+F1. Leave empty to disable the hotkey."
+  "settings.solo.hotkey.desc": "Global hotkey that toggles AI takeover, e.g. F1, F2, H or Ctrl+F1. Leave empty to disable the hotkey.",
+  "toast.hotkey_takeover_on": "AI takeover enabled",
+  "toast.hotkey_takeover_off": "AI takeover disabled"
 }

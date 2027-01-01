@@ -153,5 +153,7 @@
   "settings.agent.restart.button": "重启",
   "settings.agent.restart.desc": "立即应用端口/token 修改并重新绑定桥接。",
   "settings.solo.hotkey": "切换快捷键",
-  "settings.solo.hotkey.desc": "游戏内按此键开关「AI 托管」，例如 F1、F2、H、Ctrl+F1。留空则禁用快捷键。"
+  "settings.solo.hotkey.desc": "游戏内按此键开关「AI 托管」，例如 F1、F2、H、Ctrl+F1。留空则禁用快捷键。",
+  "toast.hotkey_takeover_on": "AI 托管已启动",
+  "toast.hotkey_takeover_off": "AI 托管已关闭"
 }
