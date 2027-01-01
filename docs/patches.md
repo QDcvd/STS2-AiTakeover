@@ -11,7 +11,7 @@ loader 侧另有 `HarmonyPatchAllTypeLoadGuard`（把 `PatchAll` 的 `TypeLoadEx
 
 | 类 | 目标 | 作用 |
 |---|---|---|
-| `NGamePatch` | `NGame._Ready` | 捕获主线程上下文、初始化管理器、挂 `LiveDanmakuService`、`SoloSupervisor`、dsh 桥，构建可拖动聊天面板、语音气泡和反应。**真实启动不会触发**（见 `ModBootstrap`）；`AfterGameReady` 才是唯一就绪入口，由 bootstrap 调用。 |
+| `NGamePatch` | `NGame._Ready` | 捕获主线程上下文、初始化管理器、挂 `LiveDanmakuService`、`SoloSupervisor`，构建可拖动聊天面板、语音气泡和反应。**真实启动不会触发**（见 `ModBootstrap`）；`AfterGameReady` 才是唯一就绪入口，由 bootstrap 调用。 |
 | `RunReadySoloBindPatch` | `NRun._Ready` | 新开/读档都会在 `RunManager.Launch()` 设好本地 netId 之后创建 `NRun`，是恢复 solo 控制最可靠的时机（单次 bind 常太早）。同时重跑 `DetectAndBindAiPlayer()` 换掉读档后的过期 `Player` 引用。 |
 | `LoadRunPatch` | `NGame.LoadRun` | 读档后重新检测并绑定 AI；后台重试 solo bind（异步加载还没结束，本地 netId 可能未生成）。 |
 | `LoadGameScreenHostPatch` | `NMultiplayerLoadGameScreen.InitializeAsHost` | 读档大厅把 AI 立刻塞进 `ConnectedPlayerIds`：AI 没有网络对端，永远发不出 `ClientLoadJoinRequestMessage`，否则每次读档都弹警告甚至卡住。 |
@@ -22,7 +22,7 @@ loader 侧另有 `HarmonyPatchAllTypeLoadGuard`（把 `PatchAll` 的 `TypeLoadEx
 |---|---|---|
 | `CharacterSelectScreenPatch`（+ `...EmbarkPatch` / `...UnreadyPatch` / `...BackPatch`） | `NCharacterSelectScreen` | 增加/移除/配置/准备 AI 大厅玩家。 |
 | `CharacterSelectScreenSelectCharacterPatch` | `NCharacterSelectScreen.SelectCharacter` | 兼容层（在 `Compat/CharacterSelectSelectCompatPatch.cs`，按版本分支），处理角色选择 API 变化。 |
-| `AutoLobbyAiPatch` | `StartRunLobby.AddLocalHostPlayer` | 所有**没有“添加 AI”控件**的房主大厅（daily / custom 以及 0.113.1+ 的 Dread / Blitz）自动添加并准备 AI 队友，否则单人房主永远满足不了 `IsAboutToBeginGame`。判定刻意写成“不是 `GameMode.Standard`”（`GameCompat.IsAutoAiLobby`），因为 `Dread`/`Blitz` 在 0.113.1 才追加。标准大厅仍用角色选择 UI 或 dsh 的 `ai_join`。 |
+| `AutoLobbyAiPatch` | `StartRunLobby.AddLocalHostPlayer` | 所有**没有“添加 AI”控件**的房主大厅（daily / custom 以及 0.113.1+ 的 Dread / Blitz）自动添加并准备 AI 队友，否则单人房主永远满足不了 `IsAboutToBeginGame`。判定刻意写成“不是 `GameMode.Standard`”（`GameCompat.IsAutoAiLobby`），因为 `Dread`/`Blitz` 在 0.113.1 才追加。标准大厅仍用角色选择 UI。 |
 | `LobbyAiCharacterPanelPatch`（`Ui/LobbyAiCharacterPanel`） | `NSubmenuStack.Push` | 给没有 AI 选人界面的 lobby 加紧凑“AI 队友”卡片（当前角色 + 准备状态 + 换人按钮，换人打开原版风格全屏网格）。卡片默认停在左上 (24,24)；进入 Dread/Blitz 大厅时 `EnsureParked` 把它挪到右上信息按钮（`DreadInfoButton` / `BlitzInfoButton`，64×64、距右边缘 24px，卡片以前会盖住它）左侧 12px，屏幕太窄才回落到玩家列表下方。选人走 `AiTakeoverManager.SetAiCharacter`（仅房主）并持久化到 `AiSettings.AiLobbyCharacterId`。两个坑：代码创建的 picker 必须在进树**之后**建子节点（`NCharacterSelectButton.Init` 读取 `_Ready` 创建的节点），已建好的行要用界面自己的 `PlayerChanged` 刷新。 |
 | `LobbyAiCharacterPickerBackPatch` | `NSubmenuStack.Pop` | 返回/Esc 先关选人网格，再退出大厅。 |
 
@@ -69,7 +69,7 @@ loader 侧另有 `HarmonyPatchAllTypeLoadGuard`（把 `PatchAll` 的 `TypeLoadEx
 | `MapScreenOpenPatch` | `NMapScreen.Open` | solo：每间房之后地图都会重开，每次重开都要重新选路线。 |
 | `RestSiteBeginPatch` | `RestSiteSynchronizer.BeginRestSite` | 休息处：为 AI 拿选项并决策（solo 走 `SoloRoomAutomation.HandleRestSite`）。 |
 | `RestSiteCompletionSafetyPatch` | `RestSiteSynchronizer.AfterAllRestSitesCompleted`（prefix） | 兜底补完 AI 的休息处槽位：选项路径没找到 AI 的 `PlayerRestSite`（或人类在 AI 决策飞行中先走了）时，`RestSiteRoom.Exit` 会永远等待，游戏卡在黑屏淡出。 |
-| `TreasureRoomRelicAutoPickPatch` | `NTreasureRoomRelicCollection.InitializeRelics` | 宝箱遗物：等本地收藏初始化后再投票（早投会让 `AnimateRelicAwards` 抛 `Sequence contains no matching element`），并经动作队列广播让所有 peer 一起应用。单选直接拿，多选走 `DecisionService.DecideTreasureRelicAsync`（dsh 驱动时是挂起的决策），本地兜底 `TreasureRelicHeuristic`。0.114+ 的宝箱改成**分轮投票**（Blitz 一局两轮）：第一轮由这里发起，之后每轮由 `TreasureRelicRoundVotePatch` 重新触发。 |
+| `TreasureRoomRelicAutoPickPatch` | `NTreasureRoomRelicCollection.InitializeRelics` | 宝箱遗物：等本地收藏初始化后再投票（早投会让 `AnimateRelicAwards` 抛 `Sequence contains no matching element`），并经动作队列广播让所有 peer 一起应用。单选直接拿，多选走 `DecisionService.DecideTreasureRelicAsync`，本地兜底 `TreasureRelicHeuristic`。0.114+ 的宝箱改成**分轮投票**（Blitz 一局两轮）：第一轮由这里发起，之后每轮由 `TreasureRelicRoundVotePatch` 重新触发。 |
 | `TreasureRelicRoundVotePatch` | `NHandImageCollection.AfterNewRelicPickingRoundStarted`（仅 ≥0.114.0 编译） | 0.114 起 Blitz 宝箱要投两轮，每轮结束都会清空所有票；AI 没有手牌界面，少了这一票宝箱会一直等下去。该回调在奖励动画结束、选择重新启用之后触发，正好是安全的再投时机；`GameCompat.CreatePickRelicAction` 负责把 `_currentRound` 带进动作（老版本仍是两参构造）。 |
 | `CardBundleSelectionPatch` | `NChooseABundleSelectionScreen.AfterOverlayShown` | AI 的卡牌包选择。 |
 | `ChooseACardSelectionPatch` | `NChooseACardSelectionScreen.AfterOverlayShown` | 屏幕已出现时的兜底自动选（弃牌、Survivor 效果、事件选牌等）；正常路径在 `CardSelectCmd` 就已经被拦下，不会开屏。 |
@@ -84,7 +84,7 @@ AI 的所有选牌都在**屏幕出现之前**拦截，返回 `Task<...>` 而不
 |---|---|---|
 | `ShouldSelectLocalCardPatch` | `ShouldSelectLocalCard` | 对 AI 返回 true；否则 AI 会掉进 `WaitForRemoteChoice` 软锁。 |
 | `AiOwnedActionChoiceEndResumePatch` | `GameActionPlayerChoiceContext.SignalPlayerChoiceEnded` | 0.111 起药水 `OnUse` 包在 `BranchingPlayerChoiceContext` 里，AI 归属的动作会永远等 `WaitForActionToResumeExecutingAfterPlayerChoice`（药水已消耗、战斗卡死）。该 prefix 为 AI 归属动作请求 resume；对人类动作是 no-op。 |
-| `FromHandAiPatch` / `FromHandForUpgradeAiPatch` | `FromHand` / `FromHandForUpgrade` | dsh 接管本地玩家时改为挂起 `kind=hand_select` 决策（`DshHandSelect`），否则原版手牌 UI 等人点击、战斗软锁。 |
+| `FromHandAiPatch` / `FromHandForUpgradeAiPatch` | `FromHand` / `FromHandForUpgrade` | 多人托管接管本地玩家时收掉原版选牌界面，走 `TakeoverHandSelect`（`DecisionService` 选牌，失败回退启发式），否则原版手牌 UI 等人点击、战斗软锁。 |
 | `FromChooseACardScreenAiPatch` | `FromChooseACardScreen` | 选牌药水 / Discovery / Quasar / Splash 等“凭空生成卡”的效果。 |
 | `FromSimpleGridAiPatch` | `FromSimpleGrid` | 简单网格选牌。 |
 | `FromDeckGenericAiPatch` | `FromDeckGeneric` | 牌组通用选择（如移除卡）。 |

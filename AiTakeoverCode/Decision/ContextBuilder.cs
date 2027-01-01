@@ -110,13 +110,6 @@ public class ContextBuilder
         // 你自己
         sb.AppendLine(BuildDetailedSelfSection(aiPlayer));
 
-        if (AgentDecisionBroker.Enabled)
-        {
-            var relicLine = BuildRelicSummary(aiPlayer);
-            if (!string.IsNullOrWhiteSpace(relicLine))
-                sb.AppendLine($"遗物: {relicLine}");
-        }
-
         // 队友
         foreach (var teammate in state.Players.Where(p => p != aiPlayer))
             sb.AppendLine(BuildDetailedTeammateSection(teammate));

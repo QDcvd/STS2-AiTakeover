@@ -75,68 +75,44 @@ public class CombatDecisionExecutor
                 .Where(a => a.Type == "play_card" && !string.IsNullOrWhiteSpace(a.CardName))
                 .ToList();
 
-            if (AiTakeoverManager.Instance.ExternalBrainActive)
+            var setupActions = new List<DecisionAction>();
+            var attackActions = new List<DecisionAction>();
+            foreach (var action in immediateActions)
             {
-                // The external agent already reasoned about sequencing (apply Vulnerable first, draw
-                // before the payoff card, ...). Splitting the list into "all non-attacks, then all
-                // attacks" silently reordered its plan; play the actions in the order it returned.
-                // 外部大脑给出的顺序有战术含义，按原序执行。
-                cardsPlayed += await PlayPlannedActions(aiPlayer, immediateActions, "外部大脑出牌", deferredPhase: false, ct);
-                if (PausedMidTurn) return cardsPlayed;
-
-                if (deferredActions.Count > 0 && !CombatManager.Instance.IsOverOrEnding)
+                var card = FindCardInHand(combat, action.CardName);
+                if (card == null)
                 {
-                    _log.Log("COMBAT", $"协同延迟出牌: {deferredActions.Count}张 — 等队友先行动");
-                    await WaitForCoordinationWindow(aiPlayer, deferredActions, deferredActions.Count > 0, ct);
-                    cardsPlayed += await PlayPlannedActions(aiPlayer, deferredActions, "协同延迟出牌", deferredPhase: true, ct);
-                    if (PausedMidTurn) return cardsPlayed;
+                    _log.Log("AI_ACTION", $"跳过 [{action.CardName}]: 不在手牌中");
+                    continue;
                 }
+
+                if (card.Type == CardType.Attack)
+                    attackActions.Add(action);
+                else
+                    setupActions.Add(action);
             }
-            else
+
+            cardsPlayed += await PlayPlannedActions(aiPlayer, setupActions, "第1阶段出牌", deferredPhase: false, ct);
+            if (PausedMidTurn) return cardsPlayed;
+
+            var coordinatedAttackQueue = new List<DecisionAction>();
+            coordinatedAttackQueue.AddRange(deferredActions);
+            coordinatedAttackQueue.AddRange(attackActions);
+
+            if (coordinatedAttackQueue.Count > 0 && !CombatManager.Instance.IsOverOrEnding)
             {
-                var setupActions = new List<DecisionAction>();
-                var attackActions = new List<DecisionAction>();
-                foreach (var action in immediateActions)
-                {
-                    var card = FindCardInHand(combat, action.CardName);
-                    if (card == null)
-                    {
-                        _log.Log("AI_ACTION", $"跳过 [{action.CardName}]: 不在手牌中");
-                        continue;
-                    }
+                if (deferredActions.Count > 0)
+                    _log.Log("COMBAT", $"协同延迟出牌: {deferredActions.Count}张 — 等队友先行动");
 
-                    if (card.Type == CardType.Attack)
-                        attackActions.Add(action);
-                    else
-                        setupActions.Add(action);
-                }
-
-                cardsPlayed += await PlayPlannedActions(aiPlayer, setupActions, "第1阶段出牌", deferredPhase: false, ct);
+                await WaitForCoordinationWindow(aiPlayer, coordinatedAttackQueue, deferredActions.Count > 0, ct);
+                cardsPlayed += await PlayPlannedActions(aiPlayer, coordinatedAttackQueue, "第2阶段出牌", deferredPhase: true, ct);
                 if (PausedMidTurn) return cardsPlayed;
-
-                var coordinatedAttackQueue = new List<DecisionAction>();
-                coordinatedAttackQueue.AddRange(deferredActions);
-                coordinatedAttackQueue.AddRange(attackActions);
-
-                if (coordinatedAttackQueue.Count > 0 && !CombatManager.Instance.IsOverOrEnding)
-                {
-                    if (deferredActions.Count > 0)
-                        _log.Log("COMBAT", $"协同延迟出牌: {deferredActions.Count}张 — 等队友先行动");
-
-                    await WaitForCoordinationWindow(aiPlayer, coordinatedAttackQueue, deferredActions.Count > 0, ct);
-                    cardsPlayed += await PlayPlannedActions(aiPlayer, coordinatedAttackQueue, "第2阶段出牌", deferredPhase: true, ct);
-                    if (PausedMidTurn) return cardsPlayed;
-                }
             }
 
             // Phase 3: Play any remaining playable cards.
-            // Not when an external agent supplies the decisions: cards drawn mid-turn (by cards or
-            // potions) must be seen by it, so the pass loop re-asks instead of spending the energy
-            // on cards it never saw. The caller decides whether another decision pass is worth it.
             // Not gated on Energy/Stars any more: 0-cost cards stay playable with an empty pool,
             // and PlayRemainingCards stops by itself when nothing passes CanPlay.
-            if (!AiTakeoverManager.Instance.ExternalBrainActive
-                && !CombatManager.Instance.IsOverOrEnding)
+            if (!CombatManager.Instance.IsOverOrEnding)
             {
                 cardsPlayed += await PlayRemainingCards(aiPlayer, state, combat, cardsPlayed, ct);
             }

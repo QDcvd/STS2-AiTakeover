@@ -13,7 +13,6 @@
   `AiTakeoverManager.ControlledPlayer == null` 或已绑定到本地玩家。
 - 设置页「暂停 / 继续 AI」按钮（`AiFlowControl`）在两种模式下都可用，用于人工临时收回控制权。
 - 全局快捷键（`TakeoverHotkeyNode`，默认 `F1`，设置页「切换快捷键」可改为 `F2` / `H` / `Ctrl+F1` 等，留空禁用）直接切换 `EnableAiTakeover` 并保存。
-- 外部 dsh Agent 正在驱动时（`AgentDecisionBroker.Enabled`），内置自动接管自动让位给 dsh。
 
 ## 多人托管的工作方式（`Solo/LocalTakeoverAutopilot.cs`）
 
@@ -54,11 +53,9 @@
 
 ### 选牌/选张类挂起决策
 
-本地玩家在战斗中被要求“从手牌/牌堆选牌”时，`RoomPatches.DshHandSelect.AppliesTo` 也对该模式生效：
-模组收掉原版选牌界面，把决策挂到 `AgentDecisionBroker`（`phase=ai_decision`，带 `min_select /
-max_select` 与候选牌表），由本模块调用同一个后端作答，再用 `sts2_decide` 交回。模型超时或答不出时
-按 `min_select` 取前几张兜底；`AgentDecisionBroker` 外层超时（`NonCombatDecisionTimeoutMs`）到期后
-也会回退到原有的选牌启发式，不会卡住动作队列。
+本地玩家在战斗中被要求“从手牌/牌堆选牌”时，`RoomPatches.TakeoverHandSelect.AppliesTo` 也对该模式生效：
+模组收掉原版选牌界面，直接调用 `DecisionService.DecideCardSelectionAsync`（与其它选牌同一套提示词），
+失败或超时则回退确定性选牌启发式，不会卡住动作队列。
 
 ## 超时参数（设置 → 决策）
 

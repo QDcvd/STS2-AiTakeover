@@ -43,12 +43,12 @@
 ### 多人托管（本地玩家自动接管）
 
 - 每 250ms 轮询一次局面快照（`controlled.kind=local`），按阶段调用与单人相同的 `DecisionService` 决策（战斗提示词、上下文、只读工具、记忆与兜底完全一致），再把结果翻译成 `AgentActions` 动作执行；
-- 允许的工具只有本地玩家操作类：`sts2_play_card / sts2_play_cards / sts2_use_potion / sts2_end_turn / sts2_choose / sts2_select_cards / sts2_proceed / sts2_decide`（不允许开局、放弃、退出类操作）；
+- 允许的工具只有本地玩家操作类：`sts2_play_card / sts2_play_cards / sts2_use_potion / sts2_end_turn / sts2_choose / sts2_select_cards / sts2_proceed`（不允许开局、放弃、退出类操作）；
 - **超时**：战斗单次请求 30s（`DecisionTimeoutMs`），非战斗 45s（`NonCombatDecisionTimeoutMs`），可在设置中调整；
 - **规则兜底**（模型超时 / 报错 / 动作不可执行时）：战斗不再乱打，走确定性规则规划器 `CombatRulePlanner`，按与提示词一致的优先级出牌——先看来袭伤害/格挡缺口，能斩杀攻击者先斩杀，其次用格挡/虚弱补足缺口，再出能量/抽牌/易伤/能力等铺垫牌和攻击牌（单体优先打来袭伤害最高的敌人），格挡足够时不白堆格挡；伤害按力量/易伤折算、格挡按自身脆弱折损，易伤/力量铺垫牌先于攻击牌（与成功决策记录的出牌顺序一致）；单多人兜底在「本回合会死」或「HP≤35% 且有缺口」时自动喝防御/治疗药水，单人一次规划整回合，多人每轮快照给下一步动作。选牌界面从选 1 张起递增尝试直到符合数量要求；其余阶段选第一个选项，没有选项就继续/跳过。同一个快照 token 只执行一次动作，动作失败退避 3 秒重试，不会卡住队友；
 - **选路先等队友**：`MapVoteFollowSeconds`（默认 30 秒）窗口内，若任一真人队友投出了当前可达节点，直接跟票而不再问模型；窗口结束无人投票才走模型决策；0 表示不等待；
-- **选牌挂起决策**：需要从手牌/牌堆选牌时，模组收掉原版选择界面把决策交给同一个后端作答（`sts2_decide`），超时按 `min_select` 取前几张，外层超时后回退选牌启发式；
-- **暂停 / 释放**：设置 → AI 托管 →「暂停 / 继续 AI」可随时暂停或继续；关闭「AI 托管」开关 1 秒内释放；外部 dsh Agent 正在驱动时自动让位给 dsh。
+- **选牌处理**：需要从手牌/牌堆选牌时，模组收掉原版选择界面，直接走 `DecisionService` 选牌决策，失败则回退确定性选牌启发式；
+- **暂停 / 释放**：设置 → AI 托管 →「暂停 / 继续 AI」可随时暂停或继续；关闭「AI 托管」开关 1 秒内释放。
 
 ### 单人托管
 
@@ -61,21 +61,7 @@
 | **AI 引擎** | 后端（DeepSeek / OpenAI / Ollama / RemoteQwen）、API Key、模型、Base URL、获取模型列表、连接测试、思考模式 |
 | **决策** | 战斗决策超时（默认 30s）、非战斗决策上限（默认 45s）、选路跟队友窗口（默认 30s）、战斗回合硬上限、结束回合前检查手牌、非战斗重试次数、是否向 AI 展示牌堆内容、战斗内/战斗外只读工具开关、允许 AI 查看游戏画面（截图，仅视觉模型） |
 | **AI 托管** | 总开关「AI 托管」、**切换快捷键**（默认 `F1`，支持 `F2`、`H`、`Ctrl+F1` 等）、新局角色/进阶、「开始 AI 独自爬塔」、「暂停 / 继续」、AI 昵称 |
-| **外部 Agent（dsh）** | 启用外部 Agent 桥接、端口（默认 26333）、访问 token、允许操作、静默回退秒数 |
 | **维护** | 内容缓存自动刷新 / 重建、决策日志与请求日志开关、日志保留数量、打开日志目录、重置设置 |
-
-## 外部 Agent 接管（dsh，可选）
-
-除了内置后端，也可以通过本机回环 TCP 桥接让外部 Agent 驱动你的本地玩家（`controlled.kind=local`）：
-
-1. 安装 [dsh-sts2](https://github.com/YuWan886/dsh-sts2) 插件（`dsh plugin --profile web add -w dsh-sts2`）并重启 dsh；
-2. 设置 → 外部 Agent（dsh）→ 打开「启用外部 Agent 桥接」，核对端口（默认 `26333`），需要时设置 token；
-3. 在 dsh 里说：`你来玩这局《杀戮尖塔 2》。先调用 sts2_autoplay 打开自动接管，然后一直玩到本局结束。`
-
-- 桥接只监听 `127.0.0.1`；
-- 内置 AI 托管与 dsh 同时可用时，dsh 优先；
-- dsh 静默超过设定秒数（默认 30s）时自动回到内置后端；
-- 协议细节见 [`docs/dsh-agent-bridge.md`](docs/dsh-agent-bridge.md)。
 
 ## 其他功能
 
@@ -89,7 +75,6 @@
 
 - 设置（含 API Key、B 站 Cookie）以明文保存在本机 RitsuLib 设置文件中：`%AppData%\SlayTheSpire2\steam\<steamid>\mod_data\AiTakeover\settings.json`；
 - 决策日志：`user://ai_takeover/logs/session.log`（默认开启）；请求/响应日志：`user://ai_takeover/logs/ai_traffic.log`（默认关闭）；设置页「打开日志目录」可直接定位；
-- 只有主动开启外部 Agent 桥接时才在本机 `127.0.0.1` 监听端口。
 
 ## 从源码构建
 
@@ -111,7 +96,7 @@ dotnet build AiTakeover.csproj -c Release
 | `AiTakeover.json` | 模组清单（`id=AiTakeover`，`affects_gameplay=false`） |
 | `AiTakeover.dll`（构建产物） | 加载器：按游戏版本从 `lib/<版本>/` 选出内容变体并加载 |
 | `AiTakeoverCode/` | 内容程序集源码（`AiTakeover.Content`） |
-| `AiTakeoverCode/Agent/` | 状态快照、动作层、外部 Agent（dsh）桥接 |
+| `AiTakeoverCode/Agent/` | 状态快照、动作层、菜单/符文支持 |
 | `AiTakeoverCode/Decision/` | 决策服务、提示词构建、校验、执行器、启发式 |
 | `AiTakeoverCode/Solo/` | 单人自动化（`SoloRunController` 等）与多人自动接管（`LocalTakeoverAutopilot`） |
 | `AiTakeoverCode/Patches/` | Harmony 补丁 |
@@ -125,7 +110,6 @@ dotnet build AiTakeover.csproj -c Release
 - [`docs/ai-takeover.md`](docs/ai-takeover.md)：AI 托管的开关、触发时机、兜底与超时
 - [`docs/solo-climb.md`](docs/solo-climb.md)：单人自动化的组件与房间流程
 - [`docs/decision-engine.md`](docs/decision-engine.md)：决策引擎与提示词构建
-- [`docs/dsh-agent-bridge.md`](docs/dsh-agent-bridge.md)：外部 Agent 桥接协议
 - `docs/architecture.md`、`docs/patches.md`：部分段落仍描述早期版本已移除的功能，以代码为准
 
 ## 兼容性
@@ -145,5 +129,4 @@ dotnet build AiTakeover.csproj -c Release
 ## CREDITS
 
 - 设置页与持久化框架：[RitsuLib](https://github.com/BAKAOLC/STS2-RitsuLib)
-- 外部 Agent 插件：[dsh-sts2](https://github.com/YuWan886/dsh-sts2)
 - Slay the Spire 2（Mega Crit）

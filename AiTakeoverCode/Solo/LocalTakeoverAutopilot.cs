@@ -46,15 +46,14 @@ internal static class LocalTakeoverAutopilot
     {
         "combat", "map", "rewards", "card_reward", "card_select", "card_choice",
         "relic_select", "rune_select", "target_select", "rest", "shop", "event",
-        "bundle_select", "crystal_sphere", "treasure", "treasure_relic", "room_proceed",
-        "ai_decision"
+        "bundle_select", "crystal_sphere", "treasure", "treasure_relic", "room_proceed"
     };
 
     /// <summary>AI 托管模式允许模型调用的工具（绝不允许开局/放弃/退出类控制工具）。</summary>
     private static readonly HashSet<string> AllowedCalls = new(StringComparer.Ordinal)
     {
         "sts2_play_card", "sts2_play_cards", "sts2_use_potion", "sts2_end_turn",
-        "sts2_choose", "sts2_select_cards", "sts2_proceed", "sts2_decide"
+        "sts2_choose", "sts2_select_cards", "sts2_proceed"
     };
 
     private readonly record struct AgentCall(string Call, JsonObject Args);
@@ -65,7 +64,6 @@ internal static class LocalTakeoverAutopilot
 
     private static string _lastToken = "";
     private static string _mapWaitedToken = "";
-    private static string _lastDecisionId = "";
     private static long _retryAfterTicks;
     private static bool _shopLeaveRequested;
 
@@ -119,7 +117,6 @@ internal static class LocalTakeoverAutopilot
                         _loopCts = null;
                         _lastToken = "";
                         _mapWaitedToken = "";
-                        _lastDecisionId = "";
                         MainFile.Logger.Info("[Takeover] AI 托管自动接管已停止");
                     }
                     return;
@@ -132,7 +129,6 @@ internal static class LocalTakeoverAutopilot
                 _loopCts = cts;
                 _lastToken = "";
                 _mapWaitedToken = "";
-                _lastDecisionId = "";
                 _ = Task.Run(() => LoopAsync(cts.Token));
                 MainFile.Logger.Info($"[Takeover] AI 托管自动接管已启动（{netType}）");
                 manager.AiLog.Log("SYSTEM", "AI 托管模式已启动：内置 LLM 接管本地玩家");
@@ -157,9 +153,7 @@ internal static class LocalTakeoverAutopilot
                 if (Environment.TickCount64 < Volatile.Read(ref _retryAfterTicks))
                     continue;
 
-                // dsh 外部 Agent 优先；人类手动暂停时不出牌。
-                if (AgentDecisionBroker.Enabled)
-                    continue;
+                // 人类手动暂停时不出牌。
                 if (AiFlowControl.IsPaused)
                     continue;
 
@@ -177,18 +171,12 @@ internal static class LocalTakeoverAutopilot
                 if (snap.Phase != "shop")
                     _shopLeaveRequested = false;
 
-                if (!snap.Actionable || snap.AiControlled)
+                if (!snap.Actionable)
                     continue;
                 if (!DrivenPhases.Contains(snap.Phase))
                     continue;
                 if (snap.Token == _lastToken)
                     continue;
-
-                if (snap.Phase == "ai_decision")
-                {
-                    await AnswerDecisionAsync(snap, ct);
-                    continue;
-                }
 
                 if (snap.Phase == "map" && await TryFollowTeammateVoteAsync(snap, ct))
                     continue;
@@ -948,91 +936,6 @@ internal static class LocalTakeoverAutopilot
         }
         catch { }
         return null;
-    }
-
-    // ---- 被挂起的选牌/决策（kind=hand_select 等）-------------------------------------------
-
-    private static async Task AnswerDecisionAsync(AgentSnapshot snap, CancellationToken ct)
-    {
-        if (snap.Json["decision"] is not JsonObject decision)
-            return;
-
-        var id = decision["id"]?.GetValue<string>() ?? "";
-        if (id.Length == 0 || id == _lastDecisionId)
-            return;
-        _lastDecisionId = id;
-
-        var manager = AiTakeoverManager.Instance;
-        if (manager == null)
-            return;
-
-        var system = decision["system_prompt"]?.GetValue<string>() ?? "";
-        var prompt = decision["prompt"]?.GetValue<string>() ?? "";
-
-        var settings = AiSettingsStore.Current;
-        // 挂起决策的外层预算取非战斗决策上限，模型再少留 1 秒余量，避免模型答完游戏已经兜底了。
-        int timeoutMs = Math.Clamp(
-            Math.Min(settings.DecisionTimeoutMs, settings.NonCombatDecisionTimeoutMs) - 1000, 2000, 60000);
-
-        var request = new AiRequest
-        {
-            SystemPrompt = system,
-            UserPrompt = prompt,
-            Type = AiRequestType.Decision,
-            MaxTokens = 400,
-            Temperature = 0.2f,
-            EnableJsonMode = true
-        };
-
-        string? answer = null;
-        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
-        {
-            timeout.CancelAfter(timeoutMs);
-            try
-            {
-                var response = await manager.BackendManager.SendAsync(request, timeout.Token);
-                if (response.IsSuccess)
-                    answer = ResponseParser.ExtractJson(response.Content);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                MainFile.Logger.Info("[Takeover] 选牌决策超时，走默认兜底");
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-            catch (Exception ex)
-            {
-                MainFile.Logger.Warn($"[Takeover] 选牌决策请求失败: {ex.Message}");
-            }
-        }
-
-        answer ??= BuildDecisionFallback(decision);
-
-        var args = new JsonObject { ["decision"] = answer };
-        var result = Execute("sts2_decide", args);
-        if (!result.Ok)
-            MainFile.Logger.Warn($"[Takeover] 提交选牌决策失败: {result.Detail}");
-
-        MarkActed(snap.Token);
-    }
-
-    /// <summary>选牌决策兜底：按 min_select 选前面几张。</summary>
-    private static string BuildDecisionFallback(JsonObject decision)
-    {
-        int min = 1;
-        try
-        {
-            if (decision["min_select"] is JsonValue minValue && minValue.TryGetValue<int>(out var parsed))
-                min = parsed;
-        }
-        catch { /* 默认 1 张 */ }
-
-        var indices = new JsonArray();
-        for (var i = 0; i < Math.Max(0, min); i++)
-            indices.Add(i);
-        return new JsonObject { ["indices"] = indices, ["reason"] = "兜底" }.ToJsonString();
     }
 
     // ---- 地图：先等队友投票，有票就跟 ------------------------------------------------------

@@ -8,7 +8,7 @@
 
 ## 1. 启动链路
 
-**mod 在 `NGame._Ready` 之后才加载。** 游戏从异步的 `OneTimeInitialization.ExecuteVeryEarly`（在 `NGame._EnterTree` → `GameStartupWrapper` 里 await）加载 mod，此时主场景已经进树并跑完 `_Ready`。所以 `NGamePatch` 打在 `NGame._Ready` 上的 postfix 在真实启动里**永远不会触发**——管理器、solo 看门狗、弹幕层、dsh 桥都曾因此处于死状态（重启后点 Continue 没有 AI 在爬塔）。
+**mod 在 `NGame._Ready` 之后才加载。** 游戏从异步的 `OneTimeInitialization.ExecuteVeryEarly`（在 `NGame._EnterTree` → `GameStartupWrapper` 里 await）加载 mod，此时主场景已经进树并跑完 `_Ready`。所以 `NGamePatch` 打在 `NGame._Ready` 上的 postfix 在真实启动里**永远不会触发**——管理器、solo 看门狗、弹幕层都曾因此处于死状态（重启后点 Continue 没有 AI 在爬塔）。
 
 `Bootstrap/ModBootstrap.cs` 补上这一环：
 
@@ -66,7 +66,7 @@ mods/AiTakeover/
 - NetId 区间 **`0xA1AA_A000`–`0xA1AA_FFFF`**（`Compat/AiIdentity.cs`）。AI 没有网络对端：同步补丁跳过它，大厅补丁注入/标记它。
 - `Compat/AiNames` 是唯一的名字解析器：昵称取 `AiSettings.AiNickname`（Global，持久化），为空则用当前人格名。
 - `PlayerNamePatches` 给 `PlatformUtil.GetPlayerNameRaw` 打 postfix，覆盖 nameplate、tooltip、能力/休息处文本和 `Creature.Name`；聊天发送者、prompt 自我介绍、角色选择卡片、聊天标题栏、直播弹幕发送者都用同一个解析器。
-- 改名来源：设置页（`AI Identity` 分类）、AI 自己（`set_nickname` 决策工具或聊天 JSON 的可选 `nickname` 字段）、dsh（`sts2_set_nickname`）。
+- 改名来源：设置页（`AI Identity` 分类）、AI 自己（`set_nickname` 决策工具或聊天 JSON 的可选 `nickname` 字段）。
 - `Compat/AiNicknameSync` 用 `AiNicknameMessage`（mod `INetMessage`）广播：host 在 AI 入队时发一次，其它 peer 存下并刷新 nameplate。消息类在 content 程序集，因此 loader 的 ModTypes 桥不能省。
 
 ## 5. 线程模型
@@ -105,7 +105,7 @@ mods/AiTakeover/
 
 `AiSettingsPage.Register()` 注册一个 landing page（`AiTakeover`，只有分类列表）加每类一个子页：`engine` / `decision` / `personality`（人格 + AI 昵称）/ `chat` / `voice` / `live` / `solo` / `agent` / `maintenance`，经 `RegisterCategoryPage(...).AsChildOf(ModId)` 挂载并带排序。每个分类的正文在各自的 `Configure<Name>(ModSettingsSectionBuilder)` 里，单页不超过约 30 行，某一页构建失败只记日志、不影响整个设置 UI。
 
-常被引用的默认值：`DecisionTimeoutMs` 20s、`NonCombatDecisionTimeoutMs` 30s、`CombatTurnBudgetSeconds` 45s、`ChatTimeoutMs` 10s、`EnablePileDetail`/`EnableReadTools`/`EnableOutOfCombatReadTools` 开、`EnableScreenshotTool` 关、`EnableAgentBridge` 关、`AgentBridgePort` 26333、`AgentFallbackSeconds` 30、`EnableSoloClimb` 关、`AutoRefreshCache` 开、`EnableTrafficLog` 关。
+常被引用的默认值：`DecisionTimeoutMs` 20s、`NonCombatDecisionTimeoutMs` 30s、`CombatTurnBudgetSeconds` 45s、`ChatTimeoutMs` 10s、`EnablePileDetail`/`EnableReadTools`/`EnableOutOfCombatReadTools` 开、`EnableScreenshotTool` 关、`EnableSoloClimb` 关、`AutoRefreshCache` 开、`EnableTrafficLog` 关。
 
 ## 9. 子系统索引
 
@@ -114,13 +114,13 @@ mods/AiTakeover/
 | Backend | `Backend/` | `IAiBackend` + DeepSeek / OpenAI / Ollama；`RemoteQwen` 复用 `OpenAiBackend`（独立配置槽，默认 `http://100.81.79.78:8080/v1`，可在设置页改）；`BackendFactory` 也供设置页“测试连接”使用。无流式 API。`ModelListClient` 拉 `GET /models`（Ollama `/api/tags`，回落 `/v1/models`），`ModelCatalog` 按后端缓存结果喂设置页下拉框。 |
 | Decision | `Decision/` | 战斗/非战斗决策、执行器、校验器、read tools。见 [decision-engine.md](decision-engine.md)。 |
 | Context | `Context/` | `ConversationContextManager`（跨回合记忆 + run prelude）与 `PromptSnapshot`（只给变化量）。prompt 只陈述事实，选择由人格驱动。 |
-| Personality | `Personality/` | `PersonalityStore` / `PersonalityProfile` / `PersonalityPromptBuilder` / `MemoryManager` / `RunReviewService`。内置 tactician / aggressive / cautious / chaos-seeker；游戏语言变化时重播内置文本，自定义档案不动。`RunReviewService` 每局结束写一条 `RunSummary` 记忆（放弃、dsh 驱动、关掉成长或长期记忆时跳过；按 run 起始时间 + seed 去重，因为胜利路径会调两次 `OnEnded`）。 |
+| Personality | `Personality/` | `PersonalityStore` / `PersonalityProfile` / `PersonalityPromptBuilder` / `MemoryManager` / `RunReviewService`。内置 tactician / aggressive / cautious / chaos-seeker；游戏语言变化时重播内置文本，自定义档案不动。`RunReviewService` 每局结束写一条 `RunSummary` 记忆（放弃、关掉成长或长期记忆时跳过；按 run 起始时间 + seed 去重，因为胜利路径会调两次 `OnEnded`）。 |
 | Cache | `Cache/` | `ContentCacheService` + `*CacheGenerator` + `ContentQueryService`，启动预生成卡牌/遗物/药水/附魔索引，避免运行时查 DB。 |
 | Chat | `Chat/` | `ChatManager` / `ChatMessage`。面板即 transcript：玩家自己的话、AI 回复、系统提示、错误都进面板，面板晚建时回放历史；语音气泡（`EnableSpeechBubble`）只是 AI 行的额外表现，绝不能是唯一落点。后端请求失败会显示一条带原因的 ⚠️ 行。`ChatMessage.Source` 记录来源，语音层据此决定读不读。 |
 | Voice | `Voice/` | MiniMax TTS。见 [minimax-tts.md](minimax-tts.md)。 |
 | Live | `Live/` | B 站直播弹幕。见 [live-danmaku.md](live-danmaku.md)。 |
 | Solo | `Solo/` | 单人“AI 独自爬塔”。见 [solo-climb.md](solo-climb.md)。 |
-| Agent (dsh) | `Agent/` | 本地 TCP 桥 + 决策接管。见 [dsh-agent-bridge.md](dsh-agent-bridge.md)。 |
+| Agent（快照/动作） | `Agent/` | 局面快照（`AgentSnapshot`）、本地动作执行（`AgentActions`）、菜单与符文支持（供多人托管使用）。 |
 | Teamwork | `Teamwork/PlayerDirectiveManager.cs` | 玩家对 AI 的临时指令（如“先打小怪”“留着药水”），随决策 prompt 下发并在满足后标记完成。 |
 | UI | `UI/LobbyAiCharacterPanel.cs` | 非标准大厅（daily/custom/Dread/Blitz）里的 AI 队友卡片与全屏选人网格。 |
 | Patches | `Patches/` | 全部 Harmony 补丁及目的见 [patches.md](patches.md)。 |

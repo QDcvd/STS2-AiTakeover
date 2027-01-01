@@ -11,13 +11,12 @@ AI 的每一个决定都走 `DecisionService`：战斗内用回合循环 + `Comb
 - 四个阶段：**0 药水 → 1 铺场（非攻击牌）→ 2 协调攻击 → 3 剩余可打牌**。Phase 3 的判据是 `CardModel.CanPlay()`（含关键字/资源/钩子/卡牌逻辑），不再只看 `Unplayable` 关键字，也不再用能量>0 作门槛——0 费手牌同样纳入扫描。协调攻击用 `wait_for` 排队：`CombatDecisionExecutor` 以 `CoordinationPollMs = 120ms` 轮询，窗口 `900ms` / `2000ms`（有显式 defer 时更长）。
 - 硬超时：`CombatTurnBudgetSeconds`（默认 45s）；`finally` 里如果战斗仍在跑，强制 `SetReadyToEndTurn` 结束回合，避免任何路径卡死。
 - 退路：`DecisionValidator.ApplyFallback` 本地启发式，优先级 攻击 → 技能 → 能力。
-- dsh 驱动时执行器跳过 Phase 3、最多 6 pass（见 [dsh-agent-bridge.md](dsh-agent-bridge.md)）；多人下这套差异必须由战斗计划的 `externalBrain` 传递（见 [multiplayer-sync.md](multiplayer-sync.md)）。
 
 ### 1.1 战斗提示词与「来袭伤害」算术
 
 - `ContextBuilder.ComputeIncomingDamage` 统一计算本回合来袭伤害：对每个存活敌人的 `AttackIntent` 取 `GetSingleDamage(players, owner)` **并乘以 `Repeats`（多段攻击）**，汇总为总伤害与逐敌人来源（已含敌方虚弱/力量、对己方易伤等修正）。
 - 战斗快照的「威胁」行由程序直接给出真值：`本回合来袭伤害合计X（已按多段/易伤/虚弱修正） 当前格挡B 还差G点要挡 HP H 来源:[#n]名字→伤害 ... 危险标签`，模型不需要自己推算缺口。
-- 外部 Agent / 多人托管的快照（`AgentSnapshot`）在 `combat.threat` 里给出同一份算术：`{ incoming, block, gap, sources:[{ enemy, name, damage }] }`。
+- 多人托管的快照（`AgentSnapshot`）在 `combat.threat` 里给出同一份算术：`{ incoming, block, gap, sources:[{ enemy, name, damage }] }`。
 - 系统提示里的【战斗决策规则】按优先级约束战斗决策：① 读威胁行算缺口；② 普通战斗争取零伤（斩杀优先 → 格挡/减伤补足 → 药水辅助），挡不住才最小化掉血并优先杀高伤害敌人，每出一张牌重算；③ 药水不耗能量、是过期资源，该喝就喝；④ 出牌顺序（能量/抽牌/铺垫 → 攻击 → 格挡 → X 费最后，先易伤后输出）；⑤ 区分易伤（受伤 +50%）与虚弱（伤害 −25%）；⑥ Boss/高成长敌人可接受掉血换击杀速度；⑦ 结束回合前复查可减伤的牌与药水。
 - 规则来源：Claude Slays the Spire 的 Full Block Algorithm、sts2-coachless 的 `TurnPlanner`（枚举零伤方案）、以及 ST-S2 规则层的实测经验（把引擎算好的数值直接给模型，不让模型自行做算术）。
 - **规则兜底（`CombatRulePlanner`）**：模型超时/报错时不再乱打，改用同一套优先级的确定性规划器——从实时状态或快照构建输入（手牌费用/类型/描述、敌人血量/格挡/来袭贡献/易伤状态、自身脆弱状态、当前格挡/能量/力量），用描述文本正则估算伤害/格挡/抽牌/能量/力量/虚弱/易伤，按「斩杀 → 补缺口（格挡/虚弱）→ 铺垫（能量/抽牌/易伤/力量/能力）→ 攻击（单体优先最高来袭伤害、可斩杀优先）→ 剩余牌」逐张打分模拟。数值折算与成功决策记录的特征一致：伤害 =（基础+力量）×易伤（×1.5 向下取整），格挡按自身脆弱折损（×0.75 向下取整），每出一张牌按新局面重算（先挂易伤/力量再输出、击杀后其伤害从缺口扣除、虚弱削减 25% 来袭）。能斩杀时给最高分；易伤牌按「它能让手里其余攻击牌多打多少伤害」计分，保证先易伤后输出；缺口为 0 时格挡只计极低分（不白堆格挡）。药水兜底（单多人共用 `DecisionValidator.TryBuildDefensivePotionFallback`）：「本回合会死」或「HP≤35% 且仍有伤害缺口」时自动喝防御/治疗药水。单人路径（`DecisionValidator.ApplyFallback`）一次规划整回合；多人路径（`LocalTakeoverAutopilot.BuildCombatFallback`）每轮快照取规划的第一步动作，危险血线时先喝药。
@@ -35,7 +34,7 @@ AI 的每一个决定都走 `DecisionService`：战斗内用回合循环 + `Comb
 - `ContextBuilder` 负责所有 prompt 片段：`BuildCombatEssentials`（战斗）、`BuildSuggestionContext`、`AppendDeckList`（卡牌奖励 / 商店给全牌组）、`BuildMapContext` + `DescribeMap`（当前节点、可达节点、逐行边图）。
 - **选牌逻辑（`ContextBuilder.CardPickLogic` / `ShopPickLogic`）**：附在卡牌奖励、选牌界面、商店上下文末尾，来自 61 局真人历史记录的经验总结（真人总选取率仅 18%）：核心问题是「这张牌能否推进当前构筑引擎」——能力/缩放 > 减益与防御 > 抽牌卡差 > 纯攻击；降权不契合的纯伤害牌、跨池/无色牌、不搭曲线的高费牌；小卡组哲学，拿不准就跳过，后期更挑；不怕虚无/消耗等负面关键词。商店版额外规定花钱优先级：删牌 > 遗物/药水 > 卡牌。模型不可用时卡牌奖励兜底走同优先级启发式 `HeuristicCardRewardPick`（能力 +4、减益 +2、格挡/抽牌 +1、稀有度加分、攻击 −1、状态/衍生 −2），不再无脑选第一张。
 - `PromptSnapshot` 对战斗 prompt 做差分，只给与上回合不同的部分；`ConversationContextManager` 维护跨回合记忆与 run prelude。
-- prompt 只陈述事实，选择由人格驱动：`PersonalityPromptBuilder` 按档案（backstory / 战斗哲学 / 沟通风格 / 决策原则）拼系统提示。dsh 接管时换成 `BuildExternalAgentSystemPrompt`（不注入 mod 人格与人格长期记忆）。
+- prompt 只陈述事实，选择由人格驱动：`PersonalityPromptBuilder` 按档案（backstory / 战斗哲学 / 沟通风格 / 决策原则）拼系统提示。
 
 ## 4. 牌堆可见性
 

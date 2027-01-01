@@ -1,6 +1,5 @@
 # 单人「AI 独自爬塔」
 
-`EnableAiTakeover`（AI 托管总开关）在单人局让 AI 接管**本地单机玩家**，人类可随时暂停。`SoloCharacterId` / `SoloAscensionLevel` 配置“开始 AI 独自爬塔”这一局。开局走 `Solo/AgentRunLauncher`（dsh 的 `sts2_start_run` 也用它；它绝不把 `EnableAiTakeover` 打开）。
 
 | 组件 | 职责 |
 |---|---|
@@ -8,10 +7,8 @@
 | `AiFlowControl` | 中断控制：设置页「暂停 / 继续 AI」切换粘性暂停，暂停中的战斗**保持回合不结束**直到人类恢复。 |
 | `SoloMapNavigator` | 地图选路。**按楼层去抖**：房间的 proceed 按钮在打开的地图下方仍然可点，不去抖会无限重开路线决策。`NMapScreen.Open` 每次重开都重新驱动选路。 |
 | `SoloRoomAutomation` | 房间流程：休息处、商店等走**本地玩家** API（保持 UI 同步）；奖励界面被抑制后自己调 proceed 步骤。 |
-| `AgentRunLauncher` | dsh 的程序化开局（standard / daily / custom），见 [dsh-agent-bridge.md](dsh-agent-bridge.md)。 |
 
 注意：
 
 - solo 下 AI 就是“本地玩家”，所以很多补丁里 `SoloRunController.IsActive` 会走本地玩家分支而不是多人分支（休息处、商店、建筑师事件、地图投票都是如此）。
 - `AiFlowControl` 的暂停只影响 AI 自动化，不影响人类操作界面（人类仍可接管、点按钮）。
-- solo 里 dsh 当 AI 的大脑时，手牌选择 / 选牌药水会在 `AgentDecisionBroker` 里挂起决策（`kind=hand_select` / `kind=card_selection`）。

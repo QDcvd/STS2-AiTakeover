@@ -454,11 +454,9 @@ public static class FromChooseACardScreenAiPatch
                 // dsh is the AI's brain, so it picks; multiplayer and unattached runs keep the
                 // deterministic best-card heuristic (every peer must pick the same card, so a
                 // per-machine flag may never decide it). 选牌药水/生成牌：单人局交给 dsh。
-                var picked = await DshHandSelect.AskAsync(
+                var picked = await TakeoverHandSelect.AskAsync(
                     player, cardList, canSkip ? 0 : 1, 1,
                     "选牌药水/效果", CancellationToken.None,
-                    header: "这是一次「挑一张牌」的效果（选牌药水或卡牌生成），选中的牌会加入手牌或立刻打出。",
-                    parkForDsh: false, candidateNoun: "候选牌", pile: PileType.Hand, kind: "card_selection",
                     heuristic: CardGridSelectionPatch.PickBestForGain);
                 selected = picked.FirstOrDefault();
             }
@@ -779,7 +777,7 @@ public static class FromHandAiPatch
 
         // dsh owns the local player: never open the vanilla hand-selection UI (it soft-locks),
         // park a hand_select decision for the external agent instead.
-        if (DshHandSelect.AppliesTo(player))
+        if (TakeoverHandSelect.AppliesTo(player))
         {
             __result = SelectFromHandForDshAsync(context, player, prefs, filter, source, manager);
             return false;
@@ -824,9 +822,9 @@ public static class FromHandAiPatch
         try
         {
             var selectionTag = CardGridSelectionPatch.DescribeHandSelectionSource(source, prefs, "FromHand");
-            var picked = await DshHandSelect.AskAsync(
+            var picked = await TakeoverHandSelect.AskAsync(
                 player, cards, prefs.MinSelect, prefs.MaxSelect, selectionTag,
-                CancellationToken.None, parkForDsh: true);
+                CancellationToken.None);
 
             var names = picked.Count > 0
                 ? string.Join(", ", picked.Select(c => c.Title ?? c.Id.Entry))
@@ -884,11 +882,11 @@ public static class FromHandAiPatch
             var selectionTag = CardGridSelectionPatch.DescribeHandSelectionSource(source, prefs, "FromHand");
             // dsh is the AI's brain in a singleplayer solo climb: let it answer the AI's own hand
             // selections instead of silently resolving them with the heuristic. Multiplayer runs keep
-            // the deterministic heuristic on every peer (see DshHandSelect.AskAsync).
+            // the deterministic heuristic on every peer (see TakeoverHandSelect.AskAsync).
             // 单人爬塔时 AI 自己的选牌也交给 dsh；多人局仍走启发式以保证各端一致。
-            var picked = await DshHandSelect.AskAsync(
+            var picked = await TakeoverHandSelect.AskAsync(
                 player, cards, prefs.MinSelect, prefs.MaxSelect, selectionTag,
-                CancellationToken.None, parkForDsh: false);
+                CancellationToken.None);
 
             var names = picked.Count > 0
                 ? string.Join(", ", picked.Select(c => c.Title ?? c.Id.Entry))
@@ -981,11 +979,10 @@ public static class FromCombatPileAiPatch
             // grid heuristic ranks removal candidates (worst card first) and must not be used here.
             // In a solo run dsh is the AI's brain, so it picks; multiplayer and unattached runs keep
             // the deterministic best-card heuristic. 牌堆选牌：单人局交给 dsh。
-            var picked = await DshHandSelect.AskAsync(
+            var picked = await TakeoverHandSelect.AskAsync(
                 player, cards, prefs.MinSelect, prefs.MaxSelect,
                 $"{pile.Type} 牌堆选牌", CancellationToken.None,
-                header: header, parkForDsh: false, candidateNoun: pileLabel, pile: pile.Type,
-                kind: "card_selection", heuristic: CardGridSelectionPatch.PickBestForGain);
+                heuristic: CardGridSelectionPatch.PickBestForGain);
 
             var names = picked.Count > 0
                 ? string.Join(", ", picked.Select(c => c.Title ?? c.Id.Entry))
@@ -1024,7 +1021,7 @@ public static class FromHandForUpgradeAiPatch
 
         // dsh owns the local player: park a hand_select decision instead of opening the vanilla
         // UpgradeSelect UI, which dsh has no way to complete. 升级选牌改由 dsh 决策。
-        if (DshHandSelect.AppliesTo(player))
+        if (TakeoverHandSelect.AppliesTo(player))
         {
             __result = SelectUpgradeFromHandForDshAsync(context, player, source, manager);
             return false;
@@ -1064,9 +1061,8 @@ public static class FromHandForUpgradeAiPatch
         try
         {
             var sourceTag = source is CardModel sourceCard ? sourceCard.Id.Entry : "Upgrade";
-            var picked = await DshHandSelect.AskAsync(
-                player, cards, 1, 1, sourceTag, CancellationToken.None,
-                "从中挑一张手牌升级", parkForDsh: true);
+            var picked = await TakeoverHandSelect.AskAsync(
+                player, cards, 1, 1, sourceTag, CancellationToken.None);
             var selected = picked.FirstOrDefault();
             var selectedName = selected?.Title ?? selected?.Id.Entry ?? "(空)";
 
@@ -1113,9 +1109,8 @@ public static class FromHandForUpgradeAiPatch
             await Compat.GameCompat.SignalPlayerChoiceBegun(context, player, PlayerChoiceOptions.CancelPlayCardActions);
         try
         {
-            var picked = await DshHandSelect.AskAsync(
-                player, cards, 1, 1, "Upgrade", CancellationToken.None,
-                "从中挑一张手牌升级", parkForDsh: false);
+            var picked = await TakeoverHandSelect.AskAsync(
+                player, cards, 1, 1, "Upgrade", CancellationToken.None);
             var selected = picked.FirstOrDefault();
             var selectedName = selected?.Title ?? selected?.Id.Entry ?? "(空)";
 
@@ -1137,36 +1132,25 @@ public static class FromHandForUpgradeAiPatch
     }
 }
 
-// ---- dsh hand selection: replace the vanilla hand UI with a parked hand_select decision ----
+// ---- 托管手牌选牌：收掉原版选牌界面，直接由 DecisionService/启发式作答 ----
 /// <summary>
-/// When dsh drives the local player, <c>NPlayerHand.SelectCards</c> would open a UI that dsh cannot
-/// complete (and that soft-locks combat). Instead we park a <c>kind=hand_select</c> decision in
-/// <see cref="AgentDecisionBroker"/> with the candidate cards as <c>options</c>; dsh answers with
-/// <c>sts2_decide {"indices":[...]}</c> and the existing SyncLocalChoice path hands it back.
+/// 多人托管正在接管本地玩家时，<c>NPlayerHand.SelectCards</c> 会弹出本地真人才能点的选牌界面，
+/// 托管循环无法完成（会卡死战斗）。这里收掉界面，直接走 <see cref="DecisionService.DecideCardSelectionAsync"/>
+/// 决策（失败或未启用托管时走确定性启发式），再经现有 SyncLocalChoice 路径返回结果。
 /// </summary>
-internal static class DshHandSelect
+internal static class TakeoverHandSelect
 {
-    /// <summary>True when <paramref name="player"/> is the local player driven by dsh (not the mod's AI player).</summary>
+    /// <summary>True when <paramref name="player"/> is the local player taken over by the multiplayer autopilot.</summary>
     public static bool AppliesTo(Player player)
     {
-        // AI 托管自动接管（内置 LLM）也要把选牌界面收掉，否则牌手选牌界面会把战斗卡死。
-        var autopilot = LocalTakeoverAutopilot.IsActive;
-        if (!AgentDecisionBroker.Enabled && !autopilot)
-            return false;
-
-        // Connected is not the same as driving. A bound dsh conversation that only sits in chat keeps
-        // the socket open; taking the hand-selection UI away from the human then resolves the card with
-        // a silent heuristic pick (or with zero cards) and no UI at all. Only take over while dsh keeps
-        // calling the bridge. 连着 ≠ 在驱动：真人自己打牌时不能把选牌界面吞掉。
-        if (!autopilot && !AgentDecisionBroker.AgentWatching)
+        if (!LocalTakeoverAutopilot.IsActive)
             return false;
 
         var manager = AiTakeoverManager.Instance;
         if (manager == null || !manager.IsInitialized)
             return false;
 
-        // When the mod drives an AI player in this run, dsh is that AI's brain and the human local
-        // player still uses the normal UI; only a plain local-player takeover needs this path.
+        // 单人爬塔/其他 AI 玩家由各自的选牌拦截路径处理；这里只接管本地玩家。
         var runState = RunManager.Instance?.DebugOnlyGetState();
         if (manager.ControlledPlayer != null && runState != null && runState.Players.Contains(manager.ControlledPlayer))
             return false;
@@ -1177,20 +1161,13 @@ internal static class DshHandSelect
     /// <summary>
     /// Resolves one card selection with the game's real <c>MinSelect/MaxSelect</c> semantics (any count in
     /// the range may be confirmed, and 0 is legal when the minimum is 0 = "choose nothing and confirm").
-    /// When dsh owns the choice — a local takeover, dsh being the AI player's brain in a solo run, or an
-    /// AI card choice in that same solo run — this parks a decision carrying that range plus every card's
-    /// keyword / hover-tip sidebar text; otherwise, and whenever nobody answers, it falls back to
-    /// <paramref name="heuristic"/> (removal-tuned by default, "best card" for potion / pile picks).
-    /// 区间语义与词缀侧边栏都交给 dsh；没人应答才启发式兜底。
+    /// 多人托管时先问 DecisionService（与其它选牌同一套提示词），失败或未启用托管时走启发式兜底。
     /// </summary>
-    /// <param name="candidateNoun">What the candidate cards are ("手牌", "抽牌堆的牌", ...) — prompt only.</param>
-    /// <param name="pile">Pile the cards were read from, so the description text matches what the player sees.</param>
-    /// <param name="kind">Decision kind shown to dsh (<c>hand_select</c> for hands, <c>card_selection</c> otherwise).</param>
+    /// <param name="selectionType">选牌来源（用于提示词与启发式）。</param>
     /// <param name="heuristic">Fallback ranking; defaults to the removal heuristic.</param>
     public static async Task<List<CardModel>> AskAsync(
         Player player, List<CardModel> cards, int minSelect, int maxSelect,
-        string selectionType, CancellationToken ct, string? header = null, bool parkForDsh = true,
-        string candidateNoun = "手牌", PileType pile = PileType.Hand, string kind = "hand_select",
+        string selectionType, CancellationToken ct,
         Func<List<CardModel>, int, int, List<CardModel>>? heuristic = null)
     {
         if (cards.Count == 0)
@@ -1208,181 +1185,37 @@ internal static class DshHandSelect
         var fallback = heuristic
             ?? ((list, pickMin, pickMax) => CardGridSelectionPatch.PickCardsByHeuristic(list, pickMin, pickMax, selectionType));
 
-        // No dsh behind this call (built-in heuristic path): pass the real range on, so "up to N" picks
-        // up to N instead of collapsing to the minimum.
-        //
-        // Parking the AI player's own selection for dsh is singleplayer-only on purpose: every peer
-        // simulates the AI locally, and AgentDecisionBroker.Enabled is a per-machine flag, so letting it
-        // decide which cards the AI takes would desync the peers' piles (same rule as the combat-plan
-        // externalBrain flag). In multiplayer the heuristic answers on every peer — deterministically.
-        // 多人局里 AI 的选牌必须各端一致，因此只有单人局才交给 dsh。
-        if (!parkForDsh && !(AgentDecisionBroker.Enabled && SingleplayerRun()))
-            return fallback(cards, min, max);
-
-        var options = new JsonArray();
-        var prompt = new StringBuilder();
-        prompt.AppendLine($"[选牌] 来源: {selectionType}");
-        if (!string.IsNullOrWhiteSpace(header))
-            prompt.AppendLine(header!);
-        prompt.AppendLine(min == max
-            ? $"从下面的{candidateNoun}里选择正好 {min} 张（只能选列表里的牌）："
-            : $"从下面的{candidateNoun}里选择 {min}~{max} 张（只能选列表里的牌）：");
-        prompt.AppendLine(min == 0
-            ? "- 最少 0 张：可以一张都不选，返回 {\"indices\":[]} 等于「不选并确认」，效果按没选任何牌结算。"
-            : $"- 最少 {min} 张，少于这个数游戏不接受。");
-        if (max > min)
-            prompt.AppendLine($"- 最多 {max} 张；只选 {min} 张也可以，你给出选择后由游戏确认（选够 {max} 张会自动确认）。");
-        prompt.AppendLine("- 本次决策只处理这一次选牌；同一次出牌若连续多次要求选牌，会依次出现新的决策。");
-
-        var query = AiTakeoverManager.Instance?.QueryService;
-        for (var i = 0; i < cards.Count; i++)
+        // 托管接管本地玩家：走与其它选牌相同的 DecisionService 决策，失败则启发式。
+        if (AppliesTo(player))
         {
-            var card = cards[i];
-            var current = PromptTextHelper.CleanText(
-                PromptTextHelper.GetCardDescriptionText(card, pile));
-            // In-combat upgrade picks (Armaments, ...) are only worth making with the upgrade payoff
-            // in view, so the prompt carries "current → upgraded" like the rest-site SMITH list. Pile
-            // and potion picks never upgrade anything, so they skip it.
-            var preview = pile == PileType.Hand ? query?.FormatUpgradePreview(card, 80) ?? "" : "";
-            // Keywords + the hover-tip sidebar. Mod mechanics live there and never show up in the card
-            // text, so without it dsh cannot judge modded cards. 词缀/新机制在悬停侧边栏里。
-            var tips = PromptTextHelper.GetHoverTipText(card, 140, current);
-
-            var line = $"{i}: {card.Title ?? card.Id.Entry} ({ContextBuilder.FormatCostCompact(card)})";
-            if (!string.IsNullOrWhiteSpace(current))
-                line += $" 当前: {PromptTextHelper.Truncate(current, 60)}";
-            if (!string.IsNullOrWhiteSpace(preview))
-                line += $" | {preview}";
-            if (!string.IsNullOrWhiteSpace(tips))
-                line += $" | 词缀: {tips}";
-            prompt.AppendLine(line);
-
-            var detail = string.IsNullOrWhiteSpace(preview)
-                ? PromptTextHelper.Truncate(current, 80)
-                : $"{PromptTextHelper.Truncate(current, 60)} | {preview}".Trim(' ', '|');
-            if (!string.IsNullOrWhiteSpace(tips))
-                detail = $"{detail} | 词缀: {tips}".Trim(' ', '|');
-
-            options.Add(new JsonObject
+            var manager = AiTakeoverManager.Instance;
+            if (manager != null)
             {
-                ["index"] = i,
-                ["card"] = card.Title ?? card.Id.Entry,
-                ["upgradable"] = card.IsUpgradable,
-                ["detail"] = PromptTextHelper.Truncate(detail, 240)
-            });
-        }
-        prompt.AppendLine("请以 JSON 返回：{\"indices\":[...], \"reason\":\"理由\"}（indices 用上面的序号，可多选）");
-
-        var systemPrompt = SystemPromptBuilder.BuildExternalAgentSystemPrompt(
-            requireJson: true, includeTeamPrinciples: false);
-
-        // The game's action queue is waiting on this choice: cap it with the out-of-combat decision
-        // limit instead of holding it for the broker's full 300s budget when dsh is attached but idle.
-        using var timeoutCts = new CancellationTokenSource(
-            TimeSpan.FromMilliseconds(DecisionService.OutOfCombatTimeoutMs));
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
-
-        // The range is machine-readable too: a prompt-only statement is easy for a model to miss.
-        var extra = new JsonObject
-        {
-            ["min_select"] = min,
-            ["max_select"] = max,
-            ["allow_empty"] = min == 0,
-            ["answer_shape"] = "{\"indices\":[...], \"reason\":\"...\"}"
-        };
-
-        var answer = await AgentDecisionBroker.RequestAsync(
-            player, kind, systemPrompt, prompt.ToString(), linkedCts.Token, options, extra);
-
-        if (!TryParseIndices(answer, cards.Count, out var indices))
-        {
-            MainFile.Logger.Warn($"[Agent] {kind} not answered ({selectionType}); falling back to heuristic");
-            return fallback(cards, min, max);
-        }
-
-        var picked = indices.Select(index => cards[index]).ToList();
-        if (picked.Count > max)
-            picked = picked.Take(max).ToList();
-
-        // Fewer than the game's minimum would be rejected by the game: top up to the minimum only.
-        if (picked.Count < min)
-        {
-            foreach (var candidate in fallback(cards, min, min))
-            {
-                if (picked.Contains(candidate)) continue;
-                picked.Add(candidate);
-                if (picked.Count >= min) break;
-            }
-        }
-
-        if (picked.Count == 0 && min == 0)
-            MainFile.Logger.Info($"[Agent] {kind}: dsh chose no card for {selectionType}");
-
-        return picked;
-    }
-
-    /// <summary>True in a plain singleplayer run (no peers to keep in sync).</summary>
-    private static bool SingleplayerRun()
-    {
-        try { return RunManager.Instance?.NetService?.Type == NetGameType.Singleplayer; }
-        catch { return false; }
-    }
-
-    /// <summary>
-    /// Parses {"indices":[...]} (or a single {"index":n}) into <paramref name="indices"/>. Returns false
-    /// when there was no usable answer at all, so the caller can tell "dsh said choose nothing" (a valid
-    /// answer when the minimum is 0) apart from "nobody answered".
-    /// </summary>
-    private static bool TryParseIndices(string? answer, int cardCount, out List<int> indices)
-    {
-        indices = new List<int>();
-        if (string.IsNullOrWhiteSpace(answer))
-            return false;
-
-        try
-        {
-            using var doc = JsonDocument.Parse(ResponseParser.ExtractJson(answer));
-            var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-                return false;
-
-            if (root.TryGetProperty("indices", out var array) && array.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var element in array.EnumerateArray())
+                try
                 {
-                    var index = ReadIndex(element);
-                    if (index.HasValue && index.Value >= 0 && index.Value < cardCount
-                        && !indices.Contains(index.Value))
-                        indices.Add(index.Value);
+                    var (indices, _) = await manager.DecisionService.DecideCardSelectionAsync(
+                        player, cards, min, max, selectionType, ct);
+                    if (indices.Count > 0)
+                    {
+                        var picked = indices
+                            .Where(i => i >= 0 && i < cards.Count)
+                            .Distinct()
+                            .Select(i => cards[i])
+                            .Take(max)
+                            .ToList();
+                        if (picked.Count >= min)
+                            return picked;
+                    }
                 }
-
-                return true;
+                catch (OperationCanceledException) { }
+                catch (Exception ex)
+                {
+                    MainFile.Logger.Warn($"[Takeover] 选牌决策失败({selectionType}): {ex.Message}");
+                }
             }
-
-            if (root.TryGetProperty("index", out var single))
-            {
-                var index = ReadIndex(single);
-                if (index.HasValue && index.Value >= 0 && index.Value < cardCount)
-                    indices.Add(index.Value);
-                return true;
-            }
-
-            return false;
         }
-        catch
-        {
-            // Malformed answer: the heuristic fallback takes over.
-            return false;
-        }
-    }
 
-    private static int? ReadIndex(JsonElement element)
-    {
-        if (element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out var number))
-            return number;
-        if (element.ValueKind == JsonValueKind.String && int.TryParse(element.GetString(), out number))
-            return number;
-        return null;
+        return fallback(cards, min, max);
     }
 }
 
@@ -2043,9 +1876,6 @@ public static class TreasureRoomRelicAutoPickPatch
     {
         var task = manager.DecisionService.DecideTreasureRelicAsync(
             aiPlayer, relics, teammateVoteNote, CancellationToken.None);
-
-        if (AgentDecisionBroker.Enabled)
-            return await task;
 
         var finished = await Task.WhenAny(task, Task.Delay(DecisionDeadlineMs));
         if (finished == task)

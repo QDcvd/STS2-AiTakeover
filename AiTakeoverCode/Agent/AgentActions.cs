@@ -97,8 +97,6 @@ internal static class AgentActions
             // Control tools change who drives the game; they do not need an actionable board.
             switch (tool)
             {
-                case "sts2_decide":
-                    return Decide(args);
                 case "sts2_start_run":
                     return StartRun(args);
                 case "sts2_host":
@@ -120,14 +118,6 @@ internal static class AgentActions
             }
 
             var snap = AgentSnapshotBuilder.Capture();
-
-            // The AI player is dsh's to steer: its actions are decisions, not UI clicks.
-            if (snap.AiControlled)
-            {
-                return new AgentActionResult(false,
-                    "This run is playing as the AI player. Answer the pending decision with sts2_decide, "
-                    + "or call sts2_wait for the next one.", 0);
-            }
 
             if (!snap.Actionable)
             {
@@ -158,24 +148,6 @@ internal static class AgentActions
     }
 
     // ---- Control ---------------------------------------------------------------------------
-
-    /// <summary>Answers the parked AI decision with the JSON the plugin's model produced.</summary>
-    private static AgentActionResult Decide(JsonObject args)
-    {
-        string decision;
-        try
-        {
-            decision = args["decision"]?.GetValue<string>() ?? "";
-        }
-        catch
-        {
-            // The client may pass the JSON as an object instead of a string.
-            decision = args["decision"]?.ToJsonString() ?? "";
-        }
-
-        var (ok, message) = AgentDecisionBroker.Resolve(decision);
-        return new AgentActionResult(ok, message, ok ? 400 : 0);
-    }
 
     /// <summary>
     /// Starts a fresh singleplayer run: standard, today's daily (server time + daily seed/modifiers)
@@ -583,8 +555,7 @@ internal static class AgentActions
     private static AgentActionResult PlayCard(JsonObject args, AgentSnapshot snap)
     {
         if (IsHandSelecting())
-            return Fail("The hand is in card-selection mode; answer the pending hand_select decision "
-                        + "with sts2_decide before playing or ending the turn.");
+            return Fail("The hand is in card-selection mode; wait for the selection to resolve before playing or ending the turn.");
 
         if (snap.Phase != "combat")
             return Fail($"sts2_play_card only works in combat (current phase: {snap.Phase}).");
@@ -765,8 +736,7 @@ internal static class AgentActions
     private static AgentActionResult EndTurn(AgentSnapshot snap)
     {
         if (IsHandSelecting())
-            return Fail("The hand is in card-selection mode; answer the pending hand_select decision "
-                        + "with sts2_decide before playing or ending the turn.");
+            return Fail("The hand is in card-selection mode; wait for the selection to resolve before playing or ending the turn.");
 
         if (snap.Phase != "combat")
             return Fail($"sts2_end_turn only works in combat (current phase: {snap.Phase}).");

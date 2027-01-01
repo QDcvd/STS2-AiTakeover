@@ -41,16 +41,6 @@ public static class NGamePatch
             MainFile.Logger.Warn($"创建单人托管看门狗失败: {ex.Message}");
         }
 
-        // External agent bridge (dsh): applies the enable/port/token settings once per second.
-        try
-        {
-            AgentBridgeService.EnsureAttached(__instance);
-        }
-        catch (Exception ex)
-        {
-            MainFile.Logger.Warn($"创建外部 Agent 桥接失败: {ex.Message}");
-        }
-
         // Global hotkey: F1 toggles the AI takeover switch.
         try
         {

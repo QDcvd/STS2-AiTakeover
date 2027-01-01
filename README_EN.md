@@ -41,12 +41,12 @@ Logs live in `%AppData%\SlayTheSpire2\logs\`.
 ### Multiplayer takeover
 
 - Polls a state snapshot every 250ms (`controlled.kind=local`), routes each phase through the same `DecisionService` decisions as singleplayer (identical combat prompt, context, read tools, memory and fallback), then executes the result through `AgentActions`;
-- Allowed tools are local-player actions only: `sts2_play_card / sts2_play_cards / sts2_use_potion / sts2_end_turn / sts2_choose / sts2_select_cards / sts2_proceed / sts2_decide`;
+- Allowed tools are local-player actions only: `sts2_play_card / sts2_play_cards / sts2_use_potion / sts2_end_turn / sts2_choose / sts2_select_cards / sts2_proceed`;
 - **Timeouts**: 30s per combat request (`DecisionTimeoutMs`), 45s out of combat (`NonCombatDecisionTimeoutMs`), both configurable;
 - **Rule fallback** when the model times out / errors / returns an unusable action: combat uses the deterministic `CombatRulePlanner`, following the same priorities as the prompt — read the incoming-damage / block gap, take lethal kills on attackers first, cover the gap with block or Weak, then play setup (energy / draw / Vulnerable / powers) and attacks (single-target picks the highest incoming-damage enemy), and never stack block once the gap is covered. Damage is adjusted for Strength/Vulnerable, block for own Frail, and Vulnerable/Strength setup cards are scored ahead of attacks (matching the ordering seen in successful decisions); both solo and multiplayer fallbacks auto-drink a defensive/healing potion when the turn is lethal or HP is at or below 35% with an uncovered gap — solo plans the whole turn, multiplayer returns the next best action per snapshot. Card-selection screens are tried with 1, 2, 3... picks until the game's range fits; other phases pick the first option or proceed. Each snapshot token is acted on once; a failed action backs off 3s and retries, so teammates are never stuck;
 - **Wait for teammates on the map**: within `MapVoteFollowSeconds` (default 30s), if a human teammate has voted for a reachable node the AI follows that vote without asking the model; only after the window expires does the model decide. 0 disables waiting;
 - **Parked card-selection decisions**: hand/pile selections are taken over by the mod and answered by the same backend (`sts2_decide`); on timeout it picks `min_select` cards, then falls back to the heuristic;
-- **Pause / release**: Settings → AI Takeover → "Pause / Resume AI" pauses or resumes at any time; turning the "AI takeover" switch off releases within a second; an actively driving external dsh agent takes priority.
+- **Pause / release**: Settings → AI Takeover → "Pause / Resume AI" pauses or resumes at any time; turning the "AI takeover" switch off releases within a second.
 
 ### Singleplayer takeover
 
@@ -59,21 +59,7 @@ Full `SoloRunController` automation: routing, combat, rewards, shop, rest site, 
 | **AI Engine** | Backend (DeepSeek / OpenAI / Ollama / RemoteQwen), API key, model, base URL, fetch models, connection test, thinking mode |
 | **Decisions** | Combat timeout (30s), out-of-combat limit (45s), map-vote follow window (30s), combat turn hard limit, end-turn hand guard, out-of-combat retries, pile detail, read tools (in/out of combat), screenshot tool (vision models) |
 | **AI Takeover** | Master switch, **toggle hotkey** (default `F1`; `F2`, `H`, `Ctrl+F1` ...; empty disables), solo character / ascension, "Start AI solo climb", "Pause / Resume AI", AI nickname |
-| **External Agent (dsh)** | Enable bridge, port (26333), token, allow actions, silence fallback seconds |
 | **Maintenance** | Content cache auto-refresh / rebuild, decision & traffic log switches, log retention, open log folder, reset settings |
-
-## External agent takeover (dsh, optional)
-
-Besides the built-in backend, an external agent can drive your local player through a loopback TCP bridge (`controlled.kind=local`):
-
-1. Install the [dsh-sts2](https://github.com/YuWan886/dsh-sts2) plugin (`dsh plugin --profile web add -w dsh-sts2`) and restart dsh;
-2. Settings → External Agent (dsh) → enable "Enable external agent bridge", check the port (default `26333`), set a token if you like;
-3. Tell dsh: `Play this Slay the Spire 2 run. Call sts2_autoplay first, then keep playing until the run ends.`
-
-- The bridge only listens on `127.0.0.1`;
-- When both are available, dsh takes priority over the built-in takeover;
-- After dsh stays silent for the configured seconds (default 30s) the built-in backend takes over again;
-- Protocol details: [`docs/dsh-agent-bridge.md`](docs/dsh-agent-bridge.md).
 
 ## Other features
 
@@ -108,7 +94,7 @@ The build deploys the loader (`AiTakeover.dll`), the content variant for your ga
 |---|---|
 | `AiTakeover.json` | Mod manifest (`id=AiTakeover`, `affects_gameplay=false`) |
 | `AiTakeoverCode/` | Content assembly source (`AiTakeover.Content`) |
-| `AiTakeoverCode/Agent/` | State snapshot, action layer, external agent (dsh) bridge |
+| `AiTakeoverCode/Agent/` | State snapshot, action layer, menu/rune support |
 | `AiTakeoverCode/Decision/` | Decision service, prompt building, validation, executors, heuristics |
 | `AiTakeoverCode/Solo/` | Solo automation (`SoloRunController`, ...) and multiplayer takeover (`LocalTakeoverAutopilot`) |
 | `AiTakeoverCode/Patches/` | Harmony patches |
@@ -134,5 +120,4 @@ The build deploys the loader (`AiTakeover.dll`), the content variant for your ga
 ## Credits
 
 - Settings framework: [RitsuLib](https://github.com/BAKAOLC/STS2-RitsuLib)
-- External agent plugin: [dsh-sts2](https://github.com/YuWan886/dsh-sts2)
 - Slay the Spire 2 (Mega Crit)

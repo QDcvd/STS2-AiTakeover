@@ -114,7 +114,7 @@ internal static class CardBundleSelectionPatch
         return sawAi ? BundleOwnership.Ai : BundleOwnership.Ambiguous;
     }
 
-    private static async Task HandleAsync(
+    private static Task HandleAsync(
         NChooseABundleSelectionScreen screen,
         AiTakeoverManager manager,
         Player aiPlayer,
@@ -124,7 +124,6 @@ internal static class CardBundleSelectionPatch
         {
             // Everything below runs on the main thread until the first await, so touching the screen
             // and reading game models here is safe.
-            var (prompt, options) = BuildPrompt(aiPlayer, bundles);
 
             // The AI's flow is parked on this screen: hide it so the human isn't staring at a frozen
             // overlay (and can't click the AI's choice for it).
@@ -135,15 +134,8 @@ internal static class CardBundleSelectionPatch
             }
             catch { }
 
-            var answer = await AskDshAsync(aiPlayer, prompt, options);
-
-            var choice = ParseChoice(answer, bundles.Count);
-            var source = "dsh";
-            if (choice < 0)
-            {
-                choice = PickByHeuristic(bundles);
-                source = "heuristic";
-            }
+            var choice = PickByHeuristic(bundles);
+            var source = "heuristic";
 
             var chosen = bundles[choice];
             var names = string.Join(" + ", chosen.Select(DescribeCardShort));
@@ -161,6 +153,7 @@ internal static class CardBundleSelectionPatch
         {
             Interlocked.Exchange(ref _handling, 0);
         }
+            return Task.CompletedTask;
     }
 
     /// <summary>
@@ -195,70 +188,6 @@ internal static class CardBundleSelectionPatch
         }
     }
 
-    private static async Task<string?> AskDshAsync(Player aiPlayer, string prompt, System.Text.Json.Nodes.JsonArray options)
-    {
-        if (!AgentDecisionBroker.Enabled) return null;
-
-        var systemPrompt = SystemPromptBuilder.BuildExternalAgentSystemPrompt(
-            requireJson: true, includeTeamPrinciples: false);
-
-        // The game's room flow is blocked on this screen: cap it with the out-of-combat decision limit
-        // instead of riding the broker's full budget.
-        using var timeoutCts = new CancellationTokenSource(
-            TimeSpan.FromMilliseconds(DecisionService.OutOfCombatTimeoutMs));
-        return await AgentDecisionBroker.RequestAsync(
-            aiPlayer, "bundle_select", systemPrompt, prompt, timeoutCts.Token, options);
-    }
-
-    private static (string Prompt, System.Text.Json.Nodes.JsonArray Options) BuildPrompt(
-        Player aiPlayer, IReadOnlyList<IReadOnlyList<CardModel>> bundles)
-    {
-        var prompt = new StringBuilder();
-        var options = new System.Text.Json.Nodes.JsonArray();
-
-        prompt.AppendLine("[卡包选择]");
-        prompt.AppendLine($"从下面的 {bundles.Count} 个卡包里选择 1 包，整包加入牌组（这些牌是本次事件给的，不用花金币）。");
-        prompt.AppendLine(
-            $"{aiPlayer.Character?.Title?.GetRawText() ?? aiPlayer.Character?.Id.Entry ?? "AI"} | " +
-            $"HP:{aiPlayer.Creature?.CurrentHp ?? 0}/{aiPlayer.Creature?.MaxHp ?? 0} | " +
-            $"金币:{aiPlayer.Gold} | 牌组:{aiPlayer.Deck?.Cards.Count ?? 0}张");
-        prompt.AppendLine();
-
-        for (var i = 0; i < bundles.Count; i++)
-        {
-            var bundle = bundles[i];
-            prompt.AppendLine($"{i}: {string.Join(" + ", bundle.Select(DescribeCardShort))}");
-            foreach (var card in bundle)
-            {
-                var desc = PromptTextHelper.ResolveCardDescription(card, PileType.None);
-                if (!string.IsNullOrWhiteSpace(desc))
-                    prompt.AppendLine($"   {DescribeCardShort(card)}：{desc}");
-            }
-
-            var cards = new System.Text.Json.Nodes.JsonArray();
-            foreach (var card in bundle)
-            {
-                cards.Add(new System.Text.Json.Nodes.JsonObject
-                {
-                    ["name"] = card.Title,
-                    ["cost"] = DescribeCost(card),
-                    ["type"] = card.Type.ToString(),
-                    ["description"] = PromptTextHelper.ResolveCardDescription(card, PileType.None)
-                });
-            }
-
-            options.Add(new System.Text.Json.Nodes.JsonObject
-            {
-                ["index"] = i,
-                ["cards"] = cards
-            });
-        }
-
-        prompt.AppendLine();
-        prompt.AppendLine($"请以 JSON 返回：{{\"choice\":0~{bundles.Count - 1}, \"reason\":\"理由\"}}（choice 是卡包序号）");
-        return (prompt.ToString(), options);
-    }
-
     private static string DescribeCardShort(CardModel card)
     {
         var name = card.Title;
@@ -271,41 +200,8 @@ internal static class CardBundleSelectionPatch
         catch { return "?"; }
     }
 
-    private static int ParseChoice(string? answer, int bundleCount)
-    {
-        if (string.IsNullOrWhiteSpace(answer)) return -1;
 
-        try
-        {
-            using var doc = JsonDocument.Parse(ResponseParser.ExtractJson(answer));
-            var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) return -1;
-
-            foreach (var key in new[] { "choice", "index", "bundle" })
-            {
-                if (!root.TryGetProperty(key, out var value)) continue;
-                var index = ReadIndex(value);
-                if (index >= 0 && index < bundleCount) return index;
-            }
-        }
-        catch
-        {
-            // Malformed answer: the heuristic fallback takes over.
-        }
-
-        return -1;
-    }
-
-    private static int ReadIndex(JsonElement element)
-    {
-        if (element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out var number))
-            return number;
-        if (element.ValueKind == JsonValueKind.String && int.TryParse(element.GetString(), out number))
-            return number;
-        return -1;
-    }
-
-    /// <summary>No dsh answer (or broker off): take the bundle holding the best single card.</summary>
+    /// <summary>启发式：选含单牌价值最高的一张的卡包。</summary>
     private static int PickByHeuristic(IReadOnlyList<IReadOnlyList<CardModel>> bundles)
     {
         try

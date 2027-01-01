@@ -105,18 +105,6 @@ public static class AiSettingsPage
     private static readonly ModSettingsValueBinding<AiSettings, string> TakeoverHotkey =
         B(s => s.TakeoverHotkey, (s, v) => s.TakeoverHotkey = (v ?? "").Trim());
 
-    // ---- External agent bridge (dsh) ----
-
-    private static readonly ModSettingsValueBinding<AiSettings, bool> EnableAgentBridge =
-        B(s => s.EnableAgentBridge, (s, v) => s.EnableAgentBridge = v);
-    private static readonly ModSettingsValueBinding<AiSettings, int> AgentBridgePort =
-        B(s => s.AgentBridgePort, (s, v) => s.AgentBridgePort = v);
-    private static readonly ModSettingsValueBinding<AiSettings, string> AgentBridgeToken =
-        B(s => s.AgentBridgeToken, (s, v) => s.AgentBridgeToken = v);
-    private static readonly ModSettingsValueBinding<AiSettings, bool> AgentBridgeAllowActions =
-        B(s => s.AgentBridgeAllowActions, (s, v) => s.AgentBridgeAllowActions = v);
-    private static readonly ModSettingsValueBinding<AiSettings, int> AgentFallbackSeconds =
-        B(s => s.AgentFallbackSeconds, (s, v) => s.AgentFallbackSeconds = v);
     private static readonly ModSettingsValueBinding<AiSettings, bool> AutoRefreshCache =
         B(s => s.AutoRefreshCache, (s, v) => s.AutoRefreshCache = v);
     private static readonly ModSettingsValueBinding<AiSettings, bool> EnableDecisionLog =
@@ -145,9 +133,6 @@ public static class AiSettingsPage
         RegisterCategoryPage("solo", 70, ConfigureSolo,
             S("settings.section.solo", "Solo Climb"),
             S("settings.section.solo.desc", "单人 AI 爬塔：角色、进阶、启动与暂停。"));
-        RegisterCategoryPage("agent", 80, ConfigureAgent,
-            S("settings.section.agent", "External Agent (dsh)"),
-            S("settings.section.agent.desc", "dsh 外部 Agent 桥接：端口、令牌、接管与聊天。"));
         RegisterCategoryPage("maintenance", 90, ConfigureMaintenance,
             S("settings.section.maintenance", "Maintenance"),
             S("settings.section.maintenance.desc", "内容缓存、日志与恢复默认。"));
@@ -171,9 +156,6 @@ public static class AiSettingsPage
                 .AddSubpage("open_solo", S("settings.section.solo", "Solo Climb"), "solo",
                     S("settings.category.open", "Open"),
                     S("settings.section.solo.desc", "单人 AI 爬塔：角色、进阶、启动与暂停。"))
-                .AddSubpage("open_agent", S("settings.section.agent", "External Agent (dsh)"), "agent",
-                    S("settings.category.open", "Open"),
-                    S("settings.section.agent.desc", "dsh 外部 Agent 桥接：端口、令牌、接管与聊天。"))
                 .AddSubpage("open_maintenance", S("settings.section.maintenance", "Maintenance"), "maintenance",
                     S("settings.category.open", "Open"),
                     S("settings.section.maintenance.desc", "内容缓存、日志与恢复默认。"))
@@ -351,29 +333,6 @@ public static class AiSettingsPage
                 .AddString("takeover_hotkey", S("settings.solo.hotkey", "Toggle hotkey"), TakeoverHotkey,
                     maxLength: 32,
                     description: S("settings.solo.hotkey.desc", "Global hotkey that toggles AI takeover, e.g. F1, F2, H or Ctrl+F1. Leave empty to disable the hotkey."));
-    private static void ConfigureAgent(ModSettingsSectionBuilder section) => section
-                .AddToggle("agent_bridge", S("settings.agent.enabled", "Enable external agent bridge"), EnableAgentBridge,
-                    description: S("settings.agent.enabled.desc",
-                        "Opens a localhost-only port that the dsh plugin connects to. The external agent can read the game and, if allowed below, play it."))
-                .AddIntSlider("agent_port", S("settings.agent.port", "Bridge port"), AgentBridgePort,
-                    1024, 65535, 1,
-                    description: S("settings.agent.port.desc",
-                        "Must match the port in the dsh plugin config (default 26333)."))
-                .AddString("agent_token", S("settings.agent.token", "Access token"), AgentBridgeToken,
-                    description: S("settings.agent.token.desc",
-                        "Optional. When set, the dsh plugin must send the same token. Leave empty to allow any local process."))
-                .AddToggle("agent_actions", S("settings.agent.actions", "Allow the external agent to play"), AgentBridgeAllowActions,
-                    description: S("settings.agent.actions.desc",
-                        "Turn off to expose read-only tools. Actions are singleplayer-only and are refused while \"AI climbs alone\" is active."))
-                .AddIntSlider("agent_fallback", S("settings.agent.fallback", "Fall back when dsh is silent"), AgentFallbackSeconds,
-                    0, 300, 5,
-                    description: S("settings.agent.fallback.desc",
-                        "Seconds the AI waits for dsh before using its own backend. When no dsh request arrived for that long, decisions skip the bridge entirely, so a connected-but-idle agent can no longer freeze the AI. 0 keeps waiting forever."))
-                .AddParagraph("agent_status", ModSettingsText.Dynamic(DescribeAgentBridgeStatus))
-                .AddButton("agent_restart", S("settings.agent.restart.label", "Bridge"),
-                    S("settings.agent.restart.button", "Restart"), RestartAgentBridge,
-                    ModSettingsButtonTone.Normal,
-                    S("settings.agent.restart.desc", "Apply the port/token changes immediately and rebind the bridge."));
     private static void ConfigureMaintenance(ModSettingsSectionBuilder section) => section
                 .AddToggle("auto_cache", S("settings.maintenance.auto_cache", "Auto-refresh content cache"), AutoRefreshCache,
                     description: S("settings.maintenance.auto_cache.desc", "Regenerate the card, relic, and potion index when the game version changes."))
@@ -393,54 +352,6 @@ public static class AiSettingsPage
 
     private static bool IsBackend(string name) =>
         string.Equals(AiSettingsStore.Current.ActiveBackend, name, StringComparison.Ordinal);
-
-    // ---- External agent bridge ------------------------------------------------
-
-    private static string DescribeAgentBridgeStatus()
-    {
-        try
-        {
-            if (!AiSettingsStore.Current.EnableAgentBridge)
-                return AiLoc.T("settings.agent.status.off", "Off.");
-
-            if (AgentBridgeService.IsRunning)
-            {
-                var port = AgentBridgeService.Port.ToString();
-                var clients = AgentBridgeService.ConnectedClients;
-                if (clients > 0)
-                {
-                    return AiLoc.T("settings.agent.status.connected",
-                        "Running on 127.0.0.1:{Port} — {Count} dsh client(s) connected.",
-                        ("Port", port), ("Count", clients.ToString()));
-                }
-
-                return AiLoc.T("settings.agent.status.running",
-                    "Running on 127.0.0.1:{Port} — no dsh client connected yet.", ("Port", port));
-            }
-
-            var error = AgentBridgeService.LastError;
-            return string.IsNullOrWhiteSpace(error)
-                ? AiLoc.T("settings.agent.status.starting", "Starting…")
-                : AiLoc.T("settings.agent.status.error", "Not running: {Message}", ("Message", error));
-        }
-        catch (Exception ex)
-        {
-            return ex.Message;
-        }
-    }
-
-    private static void RestartAgentBridge(IModSettingsUiActionHost host)
-    {
-        try
-        {
-            AgentBridgeService.Restart();
-            RitsuToastService.ShowInfo(DescribeAgentBridgeStatus());
-        }
-        catch (Exception ex)
-        {
-            RitsuToastService.ShowError(ex.Message);
-        }
-    }
 
     private static IReadOnlyList<ModSettingsChoiceOption<string>> BuildSoloCharacterOptions()
     {

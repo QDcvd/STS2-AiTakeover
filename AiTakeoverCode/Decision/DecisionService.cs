@@ -37,10 +37,7 @@ public class DecisionService
         // Solo climb has no teammates; team-coordination rules would only add noise.
         var withTeam = includeTeamPrinciples && !SoloRunController.IsActive;
 
-        // dsh brings its own persona: don't layer any profile on top of it.
-        var prompt = AgentDecisionBroker.Enabled
-            ? SystemPromptBuilder.BuildExternalAgentSystemPrompt(requireJson: true, includeTeamPrinciples: withTeam)
-            : SystemPromptBuilder.BuildSystemPrompt(requireJson: true, includeTeamPrinciples: withTeam);
+        var prompt = SystemPromptBuilder.BuildSystemPrompt(requireJson: true, includeTeamPrinciples: withTeam);
 
         return withTeam
             ? SystemPromptBuilder.AppendTeamPrinciples(prompt)
@@ -154,40 +151,6 @@ public class DecisionService
         CancellationToken ct,
         string kind = "decision")
     {
-        // dsh takeover: an attached external agent answers this decision instead of the LLM backend.
-        // The parked call resumes as soon as sts2_decide arrives, or falls back on timeout/disconnect.
-        // Inline read-only tool calls work here too: the tools run on the main thread and the
-        // follow-up decision is parked again with the results, exactly like the LLM loop below.
-        if (AgentDecisionBroker.Enabled)
-        {
-            var externalPrompt = firstPrompt;
-            var answer = await AgentDecisionBroker.RequestAsync(aiPlayer, kind, systemPrompt, externalPrompt, ct);
-
-            for (var round = 0; round < maxToolRounds; round++)
-            {
-                if (string.IsNullOrWhiteSpace(answer))
-                    break;
-
-                var calls = ResponseParser.ExtractToolCalls(answer);
-                if (calls.Count == 0 || HasAnswer(answer, hasAnswer))
-                    break;
-
-                // The human interrupted mid-decision in solo climb: don't spend another request.
-                if (SoloRunController.IsActive && AiFlowControl.IsPaused)
-                    break;
-
-                var toolResult = MainThread.Invoke(() => _tools.Execute(aiPlayer, calls));
-                LogToolCalls(calls, toolResult.Text);
-                externalPrompt = firstPrompt +
-                                 "\n\n工具结果：\n" + toolResult.Text +
-                                 "\n\n请基于上面的工具结果，直接输出最终决策 JSON；不要再次调用工具。";
-                answer = await AgentDecisionBroker.RequestAsync(aiPlayer, kind, systemPrompt, externalPrompt, ct);
-            }
-
-            if (!string.IsNullOrWhiteSpace(answer))
-                return new AiResponse { Content = answer, IsSuccess = true };
-        }
-
         var history = new List<AiMessage>();
         var prompt = firstPrompt;
         string? followUpImage = null;
@@ -400,15 +363,7 @@ public class DecisionService
         sb.AppendLine("若敌人已被队友压到残血，除非你能稳定完成击杀，否则不要抢斩杀；用 chat_message 明确集火目标。");
         sb.AppendLine("若上方存在[玩家战术指令]，应优先考虑执行；尤其是集火目标和给队友上药水。若你认为不该执行，请在 thinking 和 chat_message 中体现理由。");
 
-        // With dsh as the brain the executor no longer auto-plays leftovers, so one turn can hold
-        // several decisions — one per mid-turn draw. Tell the agent how the loop behaves.
-        if (AgentDecisionBroker.Enabled)
-        {
-            sb.AppendLine("【外部大脑】本回合不再自动补牌：你的 actions 执行完后，若仍有能量/辉星且手牌里有能打出的牌（包括出牌、药水抽到的牌），系统会把最新局面再交给你决策一次；");
-            sb.AppendLine("所以你只需规划眼前这一步。不想再出牌时，务必在 actions 中返回 {\"type\":\"end_turn\"} 结束回合。");
-            AppendExternalAgentTools(sb);
-        }
-        else if (allowReadTools)
+        if (allowReadTools)
         {
             AppendToolInstructions(sb, combat: true);
         }
@@ -430,18 +385,6 @@ public class DecisionService
         if (!string.IsNullOrWhiteSpace(runPrelude))
             sb.Append(runPrelude);
 
-        // Notes dsh wrote with sts2_note: a run plan that survives its own context compaction.
-        if (AgentDecisionBroker.Enabled)
-        {
-            var notes = AgentNotes.SnapshotForPrompt();
-            if (!string.IsNullOrWhiteSpace(notes))
-            {
-                sb.AppendLine("[AI 笔记]");
-                sb.AppendLine(notes);
-                sb.AppendLine();
-            }
-        }
-
         return sb.ToString().TrimEnd();
     }
 
@@ -458,10 +401,8 @@ public class DecisionService
         sb.AppendLine(context);
         sb.AppendLine(instruction);
 
-        if (AgentDecisionBroker.Enabled)
-            AppendExternalAgentTools(sb);
-        else if (advertiseTools
-                 && (AiSettingsStore.Current.EnableOutOfCombatReadTools || AiSettingsStore.Current.EnableScreenshotTool))
+        if (advertiseTools
+            && (AiSettingsStore.Current.EnableOutOfCombatReadTools || AiSettingsStore.Current.EnableScreenshotTool))
             AppendToolInstructions(sb, combat: false);
 
         return sb.ToString();
@@ -472,16 +413,6 @@ public class DecisionService
     /// <c>tool_calls</c> protocol is not advertised: following it would only burn a decision round
     /// (the broker executes those calls and parks a second decision).
     /// </summary>
-    private static void AppendExternalAgentTools(StringBuilder sb)
-    {
-        sb.AppendLine();
-        sb.AppendLine("【可用工具】你通过原生 sts2_* 工具行动，不要输出内置的 tool_calls JSON：");
-        sb.AppendLine("- sts2_state / sts2_wait：查看状态、等待游戏需要输入；");
-        sb.AppendLine("- sts2_read：按需查询遗物、牌堆、单卡、玩家、运行、地图、牌组统计（抽牌堆顺序不可见）；");
-        sb.AppendLine("- sts2_note：记录长期计划（构筑方向、Boss 对策、想买的遗物），后续决策会自动带上；");
-        sb.AppendLine("- sts2_decide：用本 prompt 要求的确切 JSON 形状提交决策。");
-    }
-
     /// <summary>Advertises the read-only tools and their call format at the end of a prompt.</summary>
     private static void AppendToolInstructions(StringBuilder sb, bool combat)
     {

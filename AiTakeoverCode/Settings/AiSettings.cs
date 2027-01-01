@@ -72,19 +72,10 @@ public sealed class AiSettings
     /// </summary>
     public string TakeoverHotkey { get; set; } = "F1";
 
-    /// <summary>
-    /// Hard cap for processing one combat turn with the built-in backend. The dsh bridge keeps its own
-    /// (much larger) budget because an external agent legitimately thinks for minutes.
-    /// 内置后端单个战斗回合的硬上限。
-    /// </summary>
+    /// <summary>内置后端单个战斗回合的硬上限。</summary>
     public int CombatTurnBudgetSeconds { get; set; } = 45;
 
-    /// <summary>
-    /// dsh path: when the external agent asks to end the turn while playable cards are still in
-    /// hand, refuse the first request and list them; the next request always goes through (so a
-    /// deliberately kept card can never deadlock the turn).
-    /// dsh 结束回合时若手牌仍有可打牌，先拒绝一次并列出剩余牌。
-    /// </summary>
+    /// <summary>结束回合时若手牌仍有可打牌，先拒绝一次并列出剩余牌。</summary>
     public bool EndTurnHandGuard { get; set; } = true;
 
     public int NonCombatRetryCount { get; set; } = 2;
@@ -114,27 +105,6 @@ public sealed class AiSettings
 
     /// <summary>Ascension level for a new AI solo climb; 0 = no ascension. 单人爬塔的进阶难度。</summary>
     public int SoloAscensionLevel { get; set; }
-
-    // ---- External agent bridge (dsh) ----
-
-    /// <summary>Starts the local TCP bridge an external dsh plugin connects to. 启动外部 Agent 桥接。</summary>
-    public bool EnableAgentBridge { get; set; }
-
-    /// <summary>Loopback port the dsh plugin connects to. 外部 Agent 桥接端口。</summary>
-    public int AgentBridgePort { get; set; } = 26333;
-
-    /// <summary>Optional request token; empty means any local process may connect. 可选的请求 token。</summary>
-    public string AgentBridgeToken { get; set; } = "";
-
-    /// <summary>Allows the external agent to perform actions (not just read state). 允许外部 Agent 执行动作。</summary>
-    public bool AgentBridgeAllowActions { get; set; } = true;
-
-    /// <summary>
-    /// How long the external agent may stay silent before the AI stops waiting and hands the
-    /// decision to its own backend. 0 disables the fallback (keep waiting like before).
-    /// dsh 静默多少秒后回退到自带后端；0 = 不回退。
-    /// </summary>
-    public int AgentFallbackSeconds { get; set; } = 30;
 
     // ---- Maintenance ----
 
@@ -179,11 +149,6 @@ public sealed class AiSettings
         SoloCharacterId = defaults.SoloCharacterId;
         SoloAscensionLevel = defaults.SoloAscensionLevel;
 
-        EnableAgentBridge = defaults.EnableAgentBridge;
-        AgentBridgePort = defaults.AgentBridgePort;
-        AgentBridgeToken = defaults.AgentBridgeToken;
-        AgentBridgeAllowActions = defaults.AgentBridgeAllowActions;
-        AgentFallbackSeconds = defaults.AgentFallbackSeconds;
 
         AutoRefreshCache = defaults.AutoRefreshCache;
         EnableDecisionLog = defaults.EnableDecisionLog;

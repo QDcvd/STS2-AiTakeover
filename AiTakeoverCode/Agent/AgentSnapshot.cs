@@ -63,7 +63,6 @@ internal sealed class AgentSnapshot
     public string BlockedBy { get; init; } = "";
 
     /// <summary>True when the AI player (not the local human) is the one dsh drives. AI 玩家模式。</summary>
-    public bool AiControlled { get; init; }
 
     public string Text => Json.ToJsonString(AgentJson.Options);
 }
@@ -96,7 +95,6 @@ internal static class AgentSnapshotBuilder
         public Player? ControlledPlayer;
         public RunState? Run;
         public bool Singleplayer;
-        public bool AiControlled;
         public bool ActionsDisabled;
     }
 
@@ -142,9 +140,7 @@ internal static class AgentSnapshotBuilder
             Token = token,
             Phase = ctx.Phase,
             Actionable = ctx.Actionable,
-            BlockedBy = ctx.BlockedBy,
-            AiControlled = ctx.AiControlled
-        };
+            BlockedBy = ctx.BlockedBy,};
     }
 
     /// <summary>Removes self-ticking fields (currently every <c>age_seconds</c>) before token hashing.</summary>
@@ -172,13 +168,8 @@ internal static class AgentSnapshotBuilder
         var state = run?.DebugOnlyGetState();
         ctx.Run = state;
 
-        // dsh can see (and change, via sts2_set_nickname) how the AI is displayed.
         ctx.Json["ai_name"] = AiNames.DisplayName;
         ctx.Json["ai_nickname"] = AiNames.ConfiguredNickname;
-
-        // Notes the agent wrote itself (sts2_note). Shown in every snapshot and in the decision
-        // prompt, so a run plan survives the model's own context compaction.
-        ctx.Json["ai_notes"] = AgentNotes.SnapshotJson();
 
         if (state == null)
         {
@@ -189,9 +180,7 @@ internal static class AgentSnapshotBuilder
         ctx.Local = LocalContext.NetId is ulong localId ? state.GetPlayer(localId) : null;
         ctx.Singleplayer = RunManager.Instance?.NetService?.Type == NetGameType.Singleplayer;
         var manager = AiTakeoverManager.Instance;
-        // AI 托管模式（内置 LLM 接管本地玩家）不走桥接，所以不能用桥接的 allowActions 把它关掉。
-        ctx.ActionsDisabled = manager == null || !manager.IsInitialized
-                              || (!AgentBridgeService.AllowActions && !LocalTakeoverAutopilot.IsEnabled);
+        ctx.ActionsDisabled = manager == null || !manager.IsInitialized;
 
         // When the mod drives an AI player (solo climb or a multiplayer AI teammate) and dsh is
         // attached, dsh becomes that AI's brain: the mod keeps the hands, dsh supplies decisions.
@@ -199,9 +188,6 @@ internal static class AgentSnapshotBuilder
         ctx.ControlledPlayer = bound != null && state.Players.Contains(bound) ? bound : null;
 
         FillRunSection(ctx, state);
-
-        // A different run seed drops the previous run's notes; the same seed (save reload) keeps them.
-        AgentNotes.EnsureRun(state.Rng?.StringSeed);
 
         // The pause menu is a capstone submenu, not an overlay: without this check the snapshot would
         // report the room underneath as actionable while the player is paused.
@@ -213,16 +199,10 @@ internal static class AgentSnapshotBuilder
             ctx.BlockedBy = "paused";
             ctx.Json["controlled"] = new JsonObject
             {
-                ["kind"] = ctx.ControlledPlayer != null && AgentDecisionBroker.Enabled ? "ai" : "local"
+                ["kind"] = ctx.ControlledPlayer != null ? "ai" : "local"
             };
             ctx.Notes.Add("The game is paused. Call sts2_resume to continue, "
                           + "or sts2_save / sts2_quit_to_menu / sts2_abandon.");
-            return;
-        }
-
-        if (ctx.ControlledPlayer != null && AgentDecisionBroker.Enabled)
-        {
-            FillAiDecision(ctx, ctx.ControlledPlayer);
             return;
         }
 
@@ -241,22 +221,6 @@ internal static class AgentSnapshotBuilder
             ["net_id"] = ctx.Local.NetId
         };
 
-        // dsh can park decisions for the local player too (kind=hand_select replaces the vanilla hand
-        // UI); while one is pending it is the only thing dsh should answer. 本地玩家也可能有挂起决策。
-        var localDecision = AgentDecisionBroker.SnapshotJson();
-        if (localDecision != null)
-        {
-            ctx.Phase = "ai_decision";
-            ctx.Actionable = true;
-            ctx.Json["decision"] = localDecision;
-            AppendCombatJson(ctx, ctx.Local, CombatManager.Instance.DebugOnlyGetState(), withOptions: false);
-            ctx.Notes.Add("The game is waiting for your "
-                          + (localDecision["kind"]?.GetValue<string>() ?? "card")
-                          + " decision. Read decision.prompt / decision.options and answer with "
-                          + "sts2_decide {decision: {...}} — use exactly the JSON shape the prompt asks for.");
-            return;
-        }
-
         DetectPhase(ctx);
 
         if (ctx.Actionable && ctx.ActionsDisabled)
@@ -272,57 +236,6 @@ internal static class AgentSnapshotBuilder
 
         if (ctx.Actionable)
             AppendNextStepHint(ctx);
-    }
-
-    /// <summary>
-    /// The AI player is in dsh's hands: either a decision is parked (answer it) or the AI is busy
-    /// executing the previous one. 对接 dsh 后，AI 的决策交给 dsh。
-    /// </summary>
-    private static void FillAiDecision(Context ctx, Player aiPlayer)
-    {
-        ctx.AiControlled = true;
-        ctx.Json["controlled"] = new JsonObject
-        {
-            ["kind"] = "ai",
-            ["name"] = SafeLoc(aiPlayer.Character?.Title, aiPlayer.Character?.Id.Entry ?? "AI"),
-            ["character_id"] = aiPlayer.Character?.Id.Entry ?? "",
-            ["net_id"] = aiPlayer.NetId,
-            ["solo_climb"] = SoloRunController.IsActive
-        };
-
-        // The live board in both branches. The hand changes while the executor plays (cards and
-        // potions draw), so dsh can re-read it here instead of waiting for the next decision prompt
-        // to show the new cards. 实时手牌：抽到的牌在下次决策前也能看到。
-        AppendCombatJson(ctx, aiPlayer, CombatManager.Instance.DebugOnlyGetState(), withOptions: false);
-
-        // What happened to the previous answer: the validator drops actions it cannot execute
-        // (wrong card name, unaffordable, ...). Without this the model only saw "answered" and could
-        // re-hallucinate the same plan pass after pass.
-        if (AgentDecisionFeedback.SnapshotJson() is { } lastDecision)
-        {
-            ctx.Json["last_decision"] = lastDecision;
-            if (lastDecision["dropped"] is JsonArray { Count: > 0 })
-                ctx.Notes.Add("Your previous decision had actions the game dropped; see "
-                              + "last_decision.dropped before answering again.");
-        }
-
-        var decision = AgentDecisionBroker.SnapshotJson();
-        if (decision != null)
-        {
-            ctx.Phase = "ai_decision";
-            ctx.Actionable = true;
-            ctx.Json["decision"] = decision;
-            ctx.Notes.Add(
-                $"The AI is waiting for your {decision["kind"]} decision. Read decision.prompt and answer with "
-                + "sts2_decide {decision: {...}} — use exactly the JSON shape that prompt asks for.");
-            return;
-        }
-
-        ctx.Phase = "ai_busy";
-        ctx.Actionable = false;
-        ctx.BlockedBy = "ai_busy";
-        ctx.Notes.Add("The AI is executing the previous decision (playing cards / resolving the room). "
-                      + "Call sts2_wait for the next decision; sts2_state's combat section shows the live hand.");
     }
 
     /// <summary>

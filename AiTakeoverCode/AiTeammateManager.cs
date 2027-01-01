@@ -25,16 +25,6 @@ public class AiTakeoverManager
 {
     private const int MaxCombatDecisionPassesPerTurn = 3;
 
-    /// <summary>
-    /// dsh answers every pass itself and the executor no longer auto-plays leftover cards, so a turn
-    /// with draw effects needs more than one decision. Passes are only spent while energy and a
-    /// playable card remain, so this cap only guards against pathological draw loops.
-    /// 外部 Agent 当大脑时，每轮抽到的新牌都要再决策一次。
-    /// </summary>
-    private const int MaxExternalAgentCombatDecisionPassesPerTurn = 6;
-
-    /// <summary>Extra hard-timeout budget per decision pass beyond the first (dsh round trips).</summary>
-    private const int ExternalAgentCombatTurnSecondsPerExtraPass = 90;
     private static readonly Lazy<AiTakeoverManager> _instance = new(() => new());
     public static AiTakeoverManager Instance => _instance.Value;
 
@@ -193,11 +183,6 @@ public class AiTakeoverManager
         AiLog.Log("SYSTEM", "AI 已释放本地玩家控制权");
     }
 
-    /// <summary>
-    /// 本回合是否按“外部大脑(dsh)”规则执行：按计划原序出牌、跳过 Phase 3 清空手牌、允许多轮决策。
-    /// </summary>
-    public bool ExternalBrainActive { get; private set; }
-
     public void ResetExtraPlayerTurnCombatDecisionState()
     {
         lock (_turnLock)
@@ -217,9 +202,8 @@ public class AiTakeoverManager
         if (!aiPlayer.Creature.IsAlive || combat.Hand.Cards.Count == 0)
             return false;
 
-        // The built-in executor only asks again when there is energy left; an external agent also
-        // gets a pass for free / star-only hands, since it never auto-plays leftovers.
-        if (!ExternalBrainActive && combat.Energy <= 0)
+        // The built-in executor only asks again when there is energy left.
+        if (combat.Energy <= 0)
             return false;
 
         var state = CombatManager.Instance.DebugOnlyGetState();
@@ -400,25 +384,12 @@ public class AiTakeoverManager
             ct.ThrowIfCancellationRequested();
 
             // === Hard safety timeout for the entire turn processing ===
-            // Without an external brain this is a last-resort deadlock net: the LLM call has its own
-            // timeout and card execution takes <5s. When dsh is driving the AI, a turn legitimately
-            // takes minutes (the agent has to read the prompt and answer) and can now hold several
-            // decision passes (one per mid-turn draw), so both the pass count and the net widen.
-            ExternalBrainActive = AgentDecisionBroker.Enabled;
-
-            var maxDecisionPasses = ExternalBrainActive
-                ? MaxExternalAgentCombatDecisionPassesPerTurn
-                : MaxCombatDecisionPassesPerTurn;
-            var turnBudgetSeconds = ExternalBrainActive
-                ? 330 + ExternalAgentCombatTurnSecondsPerExtraPass * (maxDecisionPasses - 1)
-                : Math.Clamp(AiSettingsStore.Current.CombatTurnBudgetSeconds, 15, 180);
+            // Last-resort deadlock net: the LLM call has its own timeout and card execution takes <5s.
+            var maxDecisionPasses = MaxCombatDecisionPassesPerTurn;
+            var turnBudgetSeconds = Math.Clamp(AiSettingsStore.Current.CombatTurnBudgetSeconds, 15, 180);
             using var hardTimeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(turnBudgetSeconds));
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, hardTimeoutCts.Token);
             var effectiveCt = linkedCts.Token;
-
-            // One-shot: an external brain that says end_turn with playables left gets exactly one
-            // more decision pass per turn (see the end_turn branch below).
-            var endTurnGuardPassUsed = false;
 
             for (var decisionPass = 1; decisionPass <= maxDecisionPasses; decisionPass++)
             {
@@ -468,7 +439,6 @@ public class AiTakeoverManager
                 var validDeferred = result.IsFallback
                     ? new List<DecisionAction>()
                     : Validator.ValidateDeferred(result.DeferredActions, ControlledPlayer, dropped);
-                RecordDecisionFeedback(result, dropped, validActions);
                 await CombatExecutor.Execute(validActions, validDeferred, ControlledPlayer, effectiveCt, endTurn: false);
 
                 if (IsTakeoverControlled && (AiFlowControl.IsPaused || CombatExecutor.PausedMidTurn))
@@ -485,25 +455,6 @@ public class AiTakeoverManager
                 // and that case still deserves another pass.
                 if (!result.IsFallback && result.Actions.Any(action => action.Type == "end_turn"))
                 {
-                    // ...but an external brain never runs the built-in Phase 3 cleanup, so an early
-                    // end_turn silently wastes the hand. Ask it exactly one extra time per turn when
-                    // playables remain; the once-per-turn flag (shared with the human-end-turn
-                    // guard) keeps a model that keeps insisting on end_turn from ping-ponging.
-                    if (ExternalBrainActive
-                        && !endTurnGuardPassUsed
-                        && decisionPass < maxDecisionPasses
-                        && HasExtraPlayerTurnCombatDecisionOpportunity()
-                        && TryPrepareExtraPlayerTurnCombatDecision())
-                    {
-                        endTurnGuardPassUsed = true;
-                        // We are the consumer of this budget: clear the pending half so a later
-                        // human "end turn" cannot trigger a second, concurrent turn pass (that
-                        // would cancel this one through _turnCts).
-                        ConsumePendingExtraPlayerTurnCombatDecision();
-                        AiLog.Log("COMBAT", "决策含 end_turn，但手牌仍有可打牌 —— 向外部大脑补问一次");
-                        continue;
-                    }
-
                     AiLog.Log("COMBAT", "决策包含 end_turn，本回合不再发起新的战斗决策");
                     break;
                 }
@@ -583,43 +534,6 @@ public class AiTakeoverManager
                     MainFile.Logger.Warn($"AI force-end-turn error: {finalEx.Message}");
                 }
             }
-        }
-    }
-
-    /// <summary>Records what the validator did with dsh's last plan, for the next snapshot.</summary>
-    private static void RecordDecisionFeedback(DecisionResult result, List<string> dropped,
-        List<DecisionAction> validActions)
-    {
-        if (!AgentDecisionBroker.Enabled)
-            return;
-
-        try
-        {
-            if (result.IsFallback && dropped.Count == 0)
-                dropped.Add("整个决策无效或超时，已使用本地兜底");
-
-            var requested = result.Actions
-                .Where(action => action.Type is not ("end_turn" or "suggest_card"))
-                .Select(DescribeAgentAction)
-                .Where(text => text.Length > 0)
-                .ToList();
-
-            // Which exact creature each kept action locked in ("Card->Cultist[#1]" for enemies):
-            // without this dsh cannot tell whether it hit the twin it planned for.
-            var state = CombatManager.Instance.DebugOnlyGetState();
-            var resolved = validActions
-                .Where(action => action.ResolvedTarget != null)
-                .Select(action =>
-                    $"{action.CardName}->{CombatTargetResolver.Describe(state, action.ResolvedTarget)}")
-                .ToList();
-
-            var valid = validActions.Count(action => action.Type is not "end_turn");
-            AgentDecisionFeedback.Record(AgentDecisionBroker.LastResolvedId,
-                AgentDecisionBroker.LastResolvedKind, requested, dropped, valid, resolved);
-        }
-        catch (Exception ex)
-        {
-            MainFile.Logger.Warn($"[Agent] decision feedback failed: {ex.Message}");
         }
     }
 
