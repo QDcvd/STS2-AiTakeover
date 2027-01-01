@@ -21,6 +21,12 @@ public class DecisionService
     private readonly ConversationContextManager _conversationContext;
     private readonly AiToolRunner _tools;
 
+    /// <summary>
+    /// 单次决策的输出 token 预算。思考型模型会先输出思考链再输出 JSON，预算过小会被截断
+    /// （服务端报 structured_output_failed）；2048 足够思考 + 决策 JSON。
+    /// </summary>
+    private const int DecisionMaxTokens = 2048;
+
     public DecisionService(
         BackendManager backend,
         ContentQueryService query,
@@ -281,7 +287,7 @@ public class DecisionService
         // The tool round is an extra request inside the 45s turn budget: keep it short.
         var toolTimeoutMs = Math.Min(AiSettingsStore.Current.DecisionTimeoutMs, MaxToolRoundTimeoutMs);
 
-        var response = await RequestWithToolsAsync(aiPlayer, systemPrompt, firstPrompt, 1024, 0.3f,
+        var response = await RequestWithToolsAsync(aiPlayer, systemPrompt, firstPrompt, DecisionMaxTokens, 0.3f,
             allowTools ? MaxToolRounds : 0, toolTimeoutMs, HasCombatActions, retryOnFailure: false, ct,
             kind: "combat");
 
@@ -447,7 +453,7 @@ public class DecisionService
         var systemPrompt = BuildSystemPrompt(includeTeamPrinciples: false);
         var userPrompt = BuildTaskPrompt(aiPlayer, context, "请以 JSON 格式返回选牌决策：{\"choice\":0~2选一张, \"reason\":\"理由\"} 或 {\"choice\":-1, \"reason\":\"跳过理由\"}");
 
-        var response = await RequestWithToolsAsync(aiPlayer, systemPrompt, userPrompt, 256, 0.4f,
+        var response = await RequestWithToolsAsync(aiPlayer, systemPrompt, userPrompt, DecisionMaxTokens, 0.4f,
             OutOfCombatToolRounds, MaxOutOfCombatToolTimeoutMs, HasChoiceKey, retryOnFailure: true, ct,
             kind: "card_reward");
 
@@ -545,7 +551,7 @@ public class DecisionService
         var userPrompt = BuildTaskPrompt(aiPlayer, sb.ToString(),
             "请以 JSON 格式返回选路决策：{\"choice\": 目标索引, \"reason\": \"简短理由\"}");
 
-        var response = await RequestWithToolsAsync(aiPlayer, systemPrompt, userPrompt, 256, 0.4f,
+        var response = await RequestWithToolsAsync(aiPlayer, systemPrompt, userPrompt, DecisionMaxTokens, 0.4f,
             OutOfCombatToolRounds, MaxOutOfCombatToolTimeoutMs, HasChoiceKey, retryOnFailure: true, ct,
             kind: "map");
         if (!response.IsSuccess)
@@ -583,7 +589,7 @@ public class DecisionService
             instruction.AppendLine($"如果 choice 对应 SMITH，upgrade_indices 必须从上面的可升级卡牌列表中选择 1~{smithCount} 个不重复索引；否则返回空数组。");
 
         var response = await RequestWithToolsAsync(aiPlayer, systemPrompt,
-            BuildTaskPrompt(aiPlayer, context, instruction.ToString().TrimEnd()), 256, 0.3f,
+            BuildTaskPrompt(aiPlayer, context, instruction.ToString().TrimEnd()), DecisionMaxTokens, 0.3f,
             OutOfCombatToolRounds, MaxOutOfCombatToolTimeoutMs, HasChoiceKey, retryOnFailure: true, ct,
             kind: "rest");
 
@@ -709,7 +715,7 @@ public class DecisionService
         var instruction = $"请以 JSON 格式返回购物决策：{{\"choices\":[索引列表], \"reason\":\"理由\"}}\nchoices 为要购买的物品索引数组（可多选），留空 [] 表示离开商店。索引范围 0~{entries.Count - 1}。";
 
         var response = await RequestWithToolsAsync(aiPlayer, systemPrompt,
-            BuildTaskPrompt(aiPlayer, context, instruction), 384, 0.3f,
+            BuildTaskPrompt(aiPlayer, context, instruction), DecisionMaxTokens, 0.3f,
             OutOfCombatToolRounds, MaxOutOfCombatToolTimeoutMs, HasChoicesKey, retryOnFailure: true, ct,
             kind: "shop");
 
@@ -764,7 +770,7 @@ public class DecisionService
             aiPlayer,
             systemPrompt,
             BuildTaskPrompt(aiPlayer, context, $"请以 JSON 格式返回选牌决策：{{\"indices\":[...], \"reason\":\"理由\"}} 选{minSelect}~{maxSelect}张"),
-            1024,
+            DecisionMaxTokens,
             0.4f,
             OutOfCombatToolRounds,
             MaxOutOfCombatToolTimeoutMs,
@@ -880,7 +886,7 @@ public class DecisionService
             aiPlayer,
             systemPrompt,
             BuildTaskPrompt(aiPlayer, context, $"请以 JSON 格式返回事件决策：{{\"choice\":0~{optionDescs.Count - 1}, \"reason\":\"理由\"}}"),
-            1024,
+            DecisionMaxTokens,
             0.3f,
             OutOfCombatToolRounds,
             MaxOutOfCombatToolTimeoutMs,

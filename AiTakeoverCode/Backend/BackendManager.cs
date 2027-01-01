@@ -1,3 +1,4 @@
+using AiTakeover.AiTakeoverCode;
 using AiTakeover.AiTakeoverCode.Settings;
 
 namespace AiTakeover.AiTakeoverCode.Backend;
@@ -85,6 +86,8 @@ public class BackendManager
         else
         {
             AiTrafficLogger.Instance.LogError(request.Type.ToString(), response.ErrorMessage);
+            MainFile.Logger.Warn(
+                $"[Backend] {active.BackendName} {request.Type} 请求失败（{sw.ElapsedMilliseconds}ms）: {response.ErrorMessage}");
         }
 
         return response;

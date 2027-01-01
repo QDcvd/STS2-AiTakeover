@@ -22,7 +22,7 @@ public class OllamaBackend : IAiBackend
         _apiKey = apiKey;
         _model = model;
         _baseUrl = baseUrl.TrimEnd('/');
-        _client = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        _client = new HttpClient { Timeout = System.Threading.Timeout.InfiniteTimeSpan }; // 超时统一由调用方的 CancellationToken 控制（设置里的决策超时）
     }
 
     public async Task<AiResponse> SendAsync(AiRequest request, CancellationToken ct)
