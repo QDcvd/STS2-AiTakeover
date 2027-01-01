@@ -33,6 +33,7 @@ AI 的每一个决定都走 `DecisionService`：战斗内用回合循环 + `Comb
 ## 3. Prompt 组成
 
 - `ContextBuilder` 负责所有 prompt 片段：`BuildCombatEssentials`（战斗）、`BuildSuggestionContext`、`AppendDeckList`（卡牌奖励 / 商店给全牌组）、`BuildMapContext` + `DescribeMap`（当前节点、可达节点、逐行边图）。
+- **选牌逻辑（`ContextBuilder.CardPickLogic` / `ShopPickLogic`）**：附在卡牌奖励、选牌界面、商店上下文末尾，来自 61 局真人历史记录的经验总结（真人总选取率仅 18%）：核心问题是「这张牌能否推进当前构筑引擎」——能力/缩放 > 减益与防御 > 抽牌卡差 > 纯攻击；降权不契合的纯伤害牌、跨池/无色牌、不搭曲线的高费牌；小卡组哲学，拿不准就跳过，后期更挑；不怕虚无/消耗等负面关键词。商店版额外规定花钱优先级：删牌 > 遗物/药水 > 卡牌。模型不可用时卡牌奖励兜底走同优先级启发式 `HeuristicCardRewardPick`（能力 +4、减益 +2、格挡/抽牌 +1、稀有度加分、攻击 −1、状态/衍生 −2），不再无脑选第一张。
 - `PromptSnapshot` 对战斗 prompt 做差分，只给与上回合不同的部分；`ConversationContextManager` 维护跨回合记忆与 run prelude。
 - prompt 只陈述事实，选择由人格驱动：`PersonalityPromptBuilder` 按档案（backstory / 战斗哲学 / 沟通风格 / 决策原则）拼系统提示。dsh 接管时换成 `BuildExternalAgentSystemPrompt`（不注入 mod 人格与人格长期记忆）。
 

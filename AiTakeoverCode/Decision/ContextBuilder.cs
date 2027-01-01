@@ -1337,9 +1337,30 @@ public class ContextBuilder
         sb.AppendLine("-1=跳过");
 
         AppendDeckList(sb, aiPlayer);
+        sb.AppendLine();
+        sb.AppendLine(CardPickLogic);
 
         return sb.ToString();
     }
+
+    /// <summary>
+    /// 选牌逻辑（来自 61 局真人历史记录的经验总结）：真人选牌率只有 18%，靠的是「这张牌能否推进当前构筑引擎」，
+    /// 而不是卡牌数值。附在卡牌奖励/选牌/商店上下文里，让模型按同一套优先级打分。
+    /// </summary>
+    public const string CardPickLogic =
+        "【选牌逻辑】（真人经验：总选取率仅约18%，靠选得准而不是选得多）\n"
+        + "1. 核心问题：这张牌能否推进当前卡组的引擎？先看下方牌组列表，优先与已有牌同方向的牌（能力/减益/卡差），不契合就跳过。\n"
+        + "2. 优先级：能力/缩放引擎 > 减益与防御（虚弱/易伤/降力/格挡）> 抽牌与卡差 > 纯攻击伤害。\n"
+        + "3. 降权：与卡组不契合的纯伤害牌、其他角色卡池或无色牌（除非明确补上缺口）、与能量曲线不搭的高费牌。\n"
+        + "4. 小卡组哲学：卡组不是越多越好，拿不准就跳过；越到后期越要挑，只有最后一块引擎拼图才值得拿。\n"
+        + "5. 不害怕虚无/消耗等负面关键词——关键看功能是否强力。";
+
+    /// <summary>商店版选牌逻辑：买卡比奖励更严格，金币优先给删牌/遗物/药水。</summary>
+    public const string ShopPickLogic =
+        "【商店逻辑】\n"
+        + "1. 买卡比卡牌奖励更严格：只有明确补完引擎的卡才买，否则把钱留给删牌/遗物/药水。\n"
+        + "2. 花钱优先级：删牌（尤其打击/防御与诅咒）> 遗物/药水 > 卡牌。\n"
+        + CardPickLogic;
 
     public string BuildMapContext(Player aiPlayer)
     {
@@ -1521,6 +1542,8 @@ public class ContextBuilder
         }
 
         AppendDeckList(sb, aiPlayer);
+        sb.AppendLine();
+        sb.AppendLine(ShopPickLogic);
 
         return sb.ToString();
     }

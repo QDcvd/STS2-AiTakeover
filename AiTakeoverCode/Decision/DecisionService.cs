@@ -1,4 +1,5 @@
 using System.Text;
+using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
@@ -518,7 +519,7 @@ public class DecisionService
             OutOfCombatToolRounds, MaxOutOfCombatToolTimeoutMs, HasChoiceKey, retryOnFailure: true, ct,
             kind: "card_reward");
 
-        if (!response.IsSuccess) return (0, "AI不可用，默认选第一张");
+        if (!response.IsSuccess) return (HeuristicCardRewardPick(choices), "AI不可用，按启发式选牌");
 
         try
         {
@@ -534,6 +535,61 @@ public class DecisionService
             var fallbackReason = ResponseParser.TryExtractReason(response.Content);
             return (fallbackChoice >= 0 && fallbackChoice < count ? fallbackChoice : -1, fallbackReason);
         }
+    }
+
+    /// <summary>
+    /// 模型不可用时的选牌启发式：按 <see cref="ContextBuilder.CardPickLogic"/> 的同一套优先级打分
+    /// （能力 &gt; 减益/防御 &gt; 抽牌 &gt; 纯攻击；高稀有度更优；状态/衍生牌降权）。
+    /// 依据是 61 局真人历史记录总结出的选牌特征：真人只拿推进构筑引擎的牌，不拿纯数值牌。
+    /// </summary>
+    private static int HeuristicCardRewardPick(List<CardModel> choices)
+    {
+        if (choices == null || choices.Count == 0)
+            return -1;
+
+        var best = 0;
+        var bestScore = double.NegativeInfinity;
+        for (var i = 0; i < choices.Count; i++)
+        {
+            var card = choices[i];
+            if (card == null)
+                continue;
+
+            double score = 0;
+            try
+            {
+                if (card.Type == CardType.Power)
+                    score += 4; // 能力/缩放引擎最优先（真人 Power 选取率 27% vs 攻击 13%）
+                else if (card.Type == CardType.Attack)
+                    score -= 1; // 纯攻击降权
+
+                score += card.Rarity switch
+                {
+                    CardRarity.Rare => 2,
+                    CardRarity.Uncommon => 1,
+                    CardRarity.Status or CardRarity.Token => -2,
+                    _ => 0
+                };
+
+                var desc = PromptTextHelper.ResolveCardDescription(card, PileType.Hand, "");
+                if (desc.Contains("虚弱") || desc.Contains("易伤") || desc.Contains("弱点"))
+                    score += 2; // 减益
+                if (desc.Contains("格挡"))
+                    score += 1; // 防御
+                if (desc.Contains("抽") && desc.Contains("牌"))
+                    score += 1; // 抽牌/卡差
+                if (desc.Contains("力量") && card.Type != CardType.Attack)
+                    score += 1; // 力量缩放
+            }
+            catch { /* 单张牌解析失败不影响其它候选 */ }
+
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = i;
+            }
+        }
+        return best;
     }
 
     // ---- Map Navigation ----
@@ -875,6 +931,9 @@ public class DecisionService
             sb.Append("[相关资料]");
             sb.Append(enrichment);
         }
+
+        sb.AppendLine();
+        sb.AppendLine(ContextBuilder.CardPickLogic);
 
         return sb.ToString();
     }
