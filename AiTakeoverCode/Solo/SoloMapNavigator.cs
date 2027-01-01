@@ -118,7 +118,7 @@ public static class SoloMapNavigator
         MapPointType preferred;
         if (hpPct <= 45)
             preferred = MapPointType.RestSite;
-        else if (hpPct >= 75)
+        else if (hpPct >= 75 && CardGuideService.IsEliteReady(player))
             preferred = MapPointType.Elite;
         else
             preferred = MapPointType.Monster;

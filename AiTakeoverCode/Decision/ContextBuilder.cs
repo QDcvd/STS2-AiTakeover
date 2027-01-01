@@ -219,7 +219,12 @@ public class ContextBuilder
             {
                 sb.AppendLine("  手牌:");
                 foreach (var card in handCards)
-                    sb.AppendLine($"    {FormatCardDetail(card)}");
+                {
+                    var hint = CardGuideService.ShortHint(card);
+                    sb.AppendLine(string.IsNullOrEmpty(hint)
+                        ? $"    {FormatCardDetail(card)}"
+                        : $"    {FormatCardDetail(card)} | 攻略:{hint}");
+                }
             }
             else
             {
@@ -1360,7 +1365,11 @@ public class ContextBuilder
             if (card == null) continue;
             var detail = FormatCardDetail(card);
             var preview = _query.FormatUpgradePreview(card, 90);
-            sb.AppendLine(string.IsNullOrWhiteSpace(preview) ? $"{i}. {detail}" : $"{i}. {detail} | {preview}");
+            var guide = CardGuideService.DescribeCard(card);
+            var line = string.IsNullOrWhiteSpace(preview) ? $"{i}. {detail}" : $"{i}. {detail} | {preview}";
+            if (!string.IsNullOrWhiteSpace(guide))
+                line += $" || 攻略: {guide}";
+            sb.AppendLine(line);
         }
         sb.AppendLine("-1=跳过");
 
@@ -1381,7 +1390,8 @@ public class ContextBuilder
         + "2. 优先级：能力/缩放引擎 > 减益与防御（虚弱/易伤/降力/格挡）> 抽牌与卡差 > 纯攻击伤害。\n"
         + "3. 降权：与卡组不契合的纯伤害牌、其他角色卡池或无色牌（除非明确补上缺口）、与能量曲线不搭的高费牌。\n"
         + "4. 小卡组哲学：卡组不是越多越好，拿不准就跳过；越到后期越要挑，只有最后一块引擎拼图才值得拿。\n"
-        + "5. 不害怕虚无/消耗等负面关键词——关键看功能是否强力。";
+        + "5. 不害怕虚无/消耗等负面关键词——关键看功能是否强力。\n"
+        + "6. 候选牌后的「攻略: T1~T5 ...」来自 SpireNet v2.2（A10 NOSL 1 万局盲测）：按 T1全程核心 > T2后期发力 > T3一幕打工 > T4条件绝活 > T5慎抓避坑 排序；参考选取率/AWR/标签/备注里的条件（如单卡饱和只拿1张、可复抓多拿不亏、条件牌满足才拿）；T5 默认跳过。";
 
     /// <summary>商店版选牌逻辑：买卡比奖励更严格，金币优先给删牌/遗物/药水。</summary>
     public const string ShopPickLogic =
@@ -1402,6 +1412,18 @@ public class ContextBuilder
             sb.AppendLine();
             sb.AppendLine(map);
         }
+
+        try
+        {
+            var travelable = GetTravelableMapPoints(aiPlayer);
+            if (travelable.Any(p => p.PointType == MapPointType.Elite))
+            {
+                var (_, riskText) = CardGuideService.EvaluateEliteRisk(aiPlayer);
+                if (!string.IsNullOrWhiteSpace(riskText))
+                    sb.AppendLine(riskText);
+            }
+        }
+        catch { }
 
         return sb.ToString();
     }
@@ -1851,6 +1873,10 @@ public class ContextBuilder
             .ToList();
         if (keyCards.Count > 0)
             sb.AppendLine($"关键牌线索: {string.Join(" / ", keyCards)}");
+
+        var guideSummary = CardGuideService.BuildStrategySummary(aiPlayer);
+        if (!string.IsNullOrWhiteSpace(guideSummary))
+            sb.AppendLine(guideSummary);
 
         return sb.ToString().TrimEnd();
     }

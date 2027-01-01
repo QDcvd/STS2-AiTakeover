@@ -496,6 +496,14 @@ public class DecisionService
             double score = 0;
             try
             {
+                var guide = CardGuideService.Get(card);
+                if (guide != null)
+                {
+                    score += guide.Tier switch { 1 => 8, 2 => 5, 3 => 2, 4 => 0.5, 5 => -8, _ => 0 };
+                    if (guide.Awr is { } awr)
+                        score += Math.Clamp(awr, -2.5, 2.5) * 0.8;
+                }
+
                 if (card.Type == CardType.Power)
                     score += 4; // 能力/缩放引擎最优先（真人 Power 选取率 27% vs 攻击 13%）
                 else if (card.Type == CardType.Attack)
@@ -848,7 +856,11 @@ public class DecisionService
         {
             var c = cards[i];
             var ol = _contextBuilder.GetCardOneLiner(c, 50);
-            sb.AppendLine($"{i}. {c.Title}({c.Rarity}) {ol}");
+            var guide = CardGuideService.DescribeCard(c);
+            var line = $"{i}. {c.Title}({c.Rarity}) {ol}";
+            if (!string.IsNullOrWhiteSpace(guide))
+                line += $" || 攻略: {guide}";
+            sb.AppendLine(line);
         }
 
         var exactKnowledge = _contextBuilder.EnrichContext(selectionType);
