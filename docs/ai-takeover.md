@@ -12,6 +12,7 @@
 - 单人局固定使用 `SoloRunController`，多人局固定使用自动接管循环；两者都要求
   `AiTakeoverManager.ControlledPlayer == null` 或已绑定到本地玩家。
 - 设置页「暂停 / 继续 AI」按钮（`AiFlowControl`）在两种模式下都可用，用于人工临时收回控制权。
+- 全局快捷键（`TakeoverHotkeyNode`，默认 `F1`，设置页「切换快捷键」可改为 `F2` / `H` / `Ctrl+F1` 等，留空禁用）直接切换 `EnableAiTakeover` 并保存。
 - 外部 dsh Agent 正在驱动时（`AgentDecisionBroker.Enabled`），内置自动接管自动让位给 dsh。
 
 ## 多人托管的工作方式（`Solo/LocalTakeoverAutopilot.cs`）

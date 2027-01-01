@@ -90,7 +90,7 @@
   "settings.section.solo": "AI Takeover",
   "settings.section.solo.desc": "AI takeover: switch, character, ascension, start and pause.",
   "settings.solo.enabled": "AI takeover",
-  "settings.solo.enabled.desc": "When enabled, the AI drives your own seat in singleplayer and multiplayer runs (cards, potions, end turn, map, rewards, events, shop, rest, card picks). No extra seat is added; turning it off releases control at once. Press F1 in game to toggle this switch.",
+  "settings.solo.enabled.desc": "When enabled, the AI drives your own seat in singleplayer and multiplayer runs (cards, potions, end turn, map, rewards, events, shop, rest, card picks). No extra seat is added; turning it off releases control at once. Press the toggle hotkey (default F1) in game to switch it at any time.",
   "settings.solo.character": "AI character",
   "settings.solo.character.desc": "Character used by “Start AI Climb”.",
   "settings.solo.ascension": "Ascension level",
@@ -151,5 +151,7 @@
   "settings.agent.status.error": "Not running: {Message}",
   "settings.agent.restart.label": "Bridge",
   "settings.agent.restart.button": "Restart",
-  "settings.agent.restart.desc": "Apply the port/token changes immediately and rebind the bridge."
+  "settings.agent.restart.desc": "Apply the port/token changes immediately and rebind the bridge.",
+  "settings.solo.hotkey": "Toggle hotkey",
+  "settings.solo.hotkey.desc": "Global hotkey that toggles AI takeover, e.g. F1, F2, H or Ctrl+F1. Leave empty to disable the hotkey."
 }

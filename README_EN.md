@@ -33,7 +33,7 @@ Logs live in `%AppData%\SlayTheSpire2\logs\`.
 ## Quick start
 
 1. **Configure the backend**: Settings → AI Engine → choose `OpenAI` (any OpenAI-compatible endpoint, e.g. `http://127.0.0.1:8080/v1`), fill in model ID, base URL and API key (any non-empty value for local servers), then run the connection test;
-2. **Turn it on**: Settings → **AI Takeover** → enable "AI takeover" (press **F1** in game to toggle it at any time);
+2. **Turn it on**: Settings → **AI Takeover** → enable "AI takeover" (press the toggle hotkey in game — default **F1**; change it in the "Toggle hotkey" field on the AI Takeover page, leave empty to disable);
 3. **Play**: in singleplayer the solo automation takes over the run; in multiplayer the takeover loop plays your seat.
 
 ## Behaviour
@@ -58,7 +58,7 @@ Full `SoloRunController` automation: routing, combat, rewards, shop, rest site, 
 |---|---|
 | **AI Engine** | Backend (DeepSeek / OpenAI / Ollama), API key, model, base URL, fetch models, connection test, thinking mode |
 | **Decisions** | Combat timeout (10s), out-of-combat limit (15s), map-vote follow window (30s), combat turn hard limit, end-turn hand guard, out-of-combat retries, pile detail, read tools (in/out of combat), screenshot tool (vision models) |
-| **AI Takeover** | Master switch, solo character / ascension, "Start AI solo climb", "Pause / Resume AI", AI nickname |
+| **AI Takeover** | Master switch, **toggle hotkey** (default `F1`; `F2`, `H`, `Ctrl+F1` ...; empty disables), solo character / ascension, "Start AI solo climb", "Pause / Resume AI", AI nickname |
 | **External Agent (dsh)** | Enable bridge, port (26333), token, allow actions, silence fallback seconds |
 | **Maintenance** | Content cache auto-refresh / rebuild, decision & traffic log switches, log retention, open log folder, reset settings |
 

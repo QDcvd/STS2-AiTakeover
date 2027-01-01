@@ -62,6 +62,12 @@ public sealed class AiSettings
     public bool EnableAiTakeover { get; set; }
 
     /// <summary>
+    /// 切换「AI 托管」开关的全局快捷键，例如 <c>F1</c>、<c>F2</c>、<c>Ctrl+F1</c>。
+    /// 留空表示禁用快捷键。
+    /// </summary>
+    public string TakeoverHotkey { get; set; } = "F1";
+
+    /// <summary>
     /// Hard cap for processing one combat turn with the built-in backend. The dsh bridge keeps its own
     /// (much larger) budget because an external agent legitimately thinks for minutes.
     /// 内置后端单个战斗回合的硬上限。
@@ -152,6 +158,7 @@ public sealed class AiSettings
         NonCombatDecisionTimeoutMs = defaults.NonCombatDecisionTimeoutMs;
         MapVoteFollowSeconds = defaults.MapVoteFollowSeconds;
         EnableAiTakeover = defaults.EnableAiTakeover;
+        TakeoverHotkey = defaults.TakeoverHotkey;
         CombatTurnBudgetSeconds = defaults.CombatTurnBudgetSeconds;
         EndTurnHandGuard = defaults.EndTurnHandGuard;
         NonCombatRetryCount = defaults.NonCombatRetryCount;

@@ -90,7 +90,7 @@
   "settings.section.solo": "AI 托管",
   "settings.section.solo.desc": "AI 托管：开关、角色、进阶、开始与暂停。",
   "settings.solo.enabled": "AI 托管",
-  "settings.solo.enabled.desc": "开启后，AI 接管你本人这个座位：单人局与多人局都生效（出牌、药水、结束回合、选路、奖励、事件、商店、篝火、选牌）。不会新增额外座位；关闭立即释放。游戏内按 F1 可随时切换开关。",
+  "settings.solo.enabled.desc": "开启后，AI 接管你本人这个座位：单人局与多人局都生效（出牌、药水、结束回合、选路、奖励、事件、商店、篝火、选牌）。不会新增额外座位；关闭立即释放。游戏内按快捷键（默认 F1）可随时切换开关。",
   "settings.solo.character": "AI 角色",
   "settings.solo.character.desc": "「开始 AI 独自爬塔」使用的角色。",
   "settings.solo.ascension": "进阶难度",
@@ -151,5 +151,7 @@
   "settings.agent.status.error": "未运行：{Message}",
   "settings.agent.restart.label": "桥接",
   "settings.agent.restart.button": "重启",
-  "settings.agent.restart.desc": "立即应用端口/token 修改并重新绑定桥接。"
+  "settings.agent.restart.desc": "立即应用端口/token 修改并重新绑定桥接。",
+  "settings.solo.hotkey": "切换快捷键",
+  "settings.solo.hotkey.desc": "游戏内按此键开关「AI 托管」，例如 F1、F2、H、Ctrl+F1。留空则禁用快捷键。"
 }

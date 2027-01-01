@@ -94,6 +94,8 @@ public static class AiSettingsPage
         B(s => s.SoloAscensionLevel, (s, v) => s.SoloAscensionLevel = v);
     private static readonly ModSettingsValueBinding<AiSettings, string> AiNickname =
         B(s => s.AiNickname, (s, v) => s.AiNickname = AiNames.Normalize(v));
+    private static readonly ModSettingsValueBinding<AiSettings, string> TakeoverHotkey =
+        B(s => s.TakeoverHotkey, (s, v) => s.TakeoverHotkey = (v ?? "").Trim());
 
     // ---- External agent bridge (dsh) ----
 
@@ -318,7 +320,10 @@ public static class AiSettingsPage
                     ModSettingsButtonTone.Normal,
                     S("settings.solo.pause.desc", "Pause or resume the AI's automation now."))
                 .AddString("ai_nickname", S("settings.nickname.label", "AI nickname"), AiNickname,
-                    description: S("settings.nickname.desc", "Display name of the AI in prompts and tools. Leave empty to use the default name."));
+                    description: S("settings.nickname.desc", "Display name of the AI in prompts and tools. Leave empty to use the default name."))
+                .AddString("takeover_hotkey", S("settings.solo.hotkey", "Toggle hotkey"), TakeoverHotkey,
+                    maxLength: 32,
+                    description: S("settings.solo.hotkey.desc", "Global hotkey that toggles AI takeover, e.g. F1, F2, H or Ctrl+F1. Leave empty to disable the hotkey."));
     private static void ConfigureAgent(ModSettingsSectionBuilder section) => section
                 .AddToggle("agent_bridge", S("settings.agent.enabled", "Enable external agent bridge"), EnableAgentBridge,
                     description: S("settings.agent.enabled.desc",
