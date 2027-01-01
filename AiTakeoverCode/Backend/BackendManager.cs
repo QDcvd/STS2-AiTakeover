@@ -8,7 +8,7 @@ namespace AiTakeover.AiTakeoverCode.Backend;
 /// </summary>
 public class BackendManager
 {
-    private static readonly string[] Names = ["DeepSeek", "OpenAI", "Ollama"];
+    private static readonly string[] Names = ["DeepSeek", "OpenAI", "Ollama", "RemoteQwen"];
 
     private readonly Dictionary<string, IAiBackend> _backends = new(StringComparer.Ordinal);
     private string _fingerprint = "";
@@ -24,6 +24,7 @@ public class BackendManager
             settings.DeepSeekApiKey, settings.DeepSeekModel, settings.DeepSeekBaseUrl,
             settings.OpenAiApiKey, settings.OpenAiModel, settings.OpenAiBaseUrl,
             settings.OllamaModel, settings.OllamaBaseUrl,
+            settings.RemoteQwenApiKey, settings.RemoteQwenModel, settings.RemoteQwenBaseUrl,
             settings.EnableModelThinking);
 
         if (fingerprint == _fingerprint)

@@ -19,7 +19,7 @@ public sealed class AiSettings
 
     // ---- AI backend ----
 
-    /// <summary>Active backend name: DeepSeek / OpenAI / Ollama. 当前使用的 AI 后端。</summary>
+    /// <summary>Active backend name: DeepSeek / OpenAI / Ollama / RemoteQwen. 当前使用的 AI 后端。</summary>
     public string ActiveBackend { get; set; } = "DeepSeek";
 
     // Stored as-is in settings.json; the settings page only ever displays them masked.
@@ -33,6 +33,11 @@ public sealed class AiSettings
 
     public string OllamaModel { get; set; } = "llama3";
     public string OllamaBaseUrl { get; set; } = "http://localhost:11434";
+
+    // 远程 Qwen 端点（OpenAI 兼容，如 llama.cpp / llama-swap / vLLM 等局域网或 Tailscale 服务）
+    public string RemoteQwenApiKey { get; set; } = "local";
+    public string RemoteQwenModel { get; set; } = "qwen4-35b-a3b-ud-iq4_xs";
+    public string RemoteQwenBaseUrl { get; set; } = "http://100.81.79.78:8080/v1";
 
     /// <summary>Ask DeepSeek-compatible models to emit reasoning. 启用模型思考模式（更慢、更贵）。</summary>
     public bool EnableModelThinking { get; set; }
@@ -152,6 +157,9 @@ public sealed class AiSettings
         OpenAiBaseUrl = defaults.OpenAiBaseUrl;
         OllamaModel = defaults.OllamaModel;
         OllamaBaseUrl = defaults.OllamaBaseUrl;
+        RemoteQwenApiKey = defaults.RemoteQwenApiKey;
+        RemoteQwenModel = defaults.RemoteQwenModel;
+        RemoteQwenBaseUrl = defaults.RemoteQwenBaseUrl;
         EnableModelThinking = defaults.EnableModelThinking;
 
         DecisionTimeoutMs = defaults.DecisionTimeoutMs;

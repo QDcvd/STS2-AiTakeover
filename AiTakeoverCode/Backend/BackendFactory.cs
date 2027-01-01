@@ -19,6 +19,8 @@ public static class BackendFactory
                 settings.OpenAiApiKey, settings.OpenAiModel, settings.OpenAiBaseUrl, settings.EnableModelThinking),
             "Ollama" => new OllamaBackend(
                 "", settings.OllamaModel, settings.OllamaBaseUrl, settings.EnableModelThinking),
+            "RemoteQwen" => new OpenAiBackend(
+                settings.RemoteQwenApiKey, settings.RemoteQwenModel, settings.RemoteQwenBaseUrl, settings.EnableModelThinking),
             _ => null
         };
     }

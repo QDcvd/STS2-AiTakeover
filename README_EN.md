@@ -56,7 +56,7 @@ Full `SoloRunController` automation: routing, combat, rewards, shop, rest site, 
 
 | Page | Contents |
 |---|---|
-| **AI Engine** | Backend (DeepSeek / OpenAI / Ollama), API key, model, base URL, fetch models, connection test, thinking mode |
+| **AI Engine** | Backend (DeepSeek / OpenAI / Ollama / RemoteQwen), API key, model, base URL, fetch models, connection test, thinking mode |
 | **Decisions** | Combat timeout (30s), out-of-combat limit (45s), map-vote follow window (30s), combat turn hard limit, end-turn hand guard, out-of-combat retries, pile detail, read tools (in/out of combat), screenshot tool (vision models) |
 | **AI Takeover** | Master switch, **toggle hotkey** (default `F1`; `F2`, `H`, `Ctrl+F1` ...; empty disables), solo character / ascension, "Start AI solo climb", "Pause / Resume AI", AI nickname |
 | **External Agent (dsh)** | Enable bridge, port (26333), token, allow actions, silence fallback seconds |
@@ -112,7 +112,7 @@ The build deploys the loader (`AiTakeover.dll`), the content variant for your ga
 | `AiTakeoverCode/Decision/` | Decision service, prompt building, validation, executors, heuristics |
 | `AiTakeoverCode/Solo/` | Solo automation (`SoloRunController`, ...) and multiplayer takeover (`LocalTakeoverAutopilot`) |
 | `AiTakeoverCode/Patches/` | Harmony patches |
-| `AiTakeoverCode/Backend/` | LLM backends (DeepSeek / OpenAI-compatible / Ollama) |
+| `AiTakeoverCode/Backend/` | LLM backends (DeepSeek / OpenAI-compatible / Ollama; RemoteQwen is an OpenAI-compatible backend with its own settings slot, defaulting to a LAN/remote Qwen server) |
 | `AiTakeoverCode/Settings/` | Settings model and settings page |
 | `AiTakeover/localization/` | Chinese / English strings (packed into `AiTakeover.pck`) |
 | `docs/` | Behaviour and developer docs |

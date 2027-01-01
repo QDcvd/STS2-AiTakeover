@@ -111,7 +111,7 @@ mods/AiTakeover/
 
 | 子系统 | 位置 | 说明 |
 |---|---|---|
-| Backend | `Backend/` | `IAiBackend` + DeepSeek / OpenAI / Ollama；`BackendFactory` 也供设置页“测试连接”使用。无流式 API。`ModelListClient` 拉 `GET /models`（Ollama `/api/tags`，回落 `/v1/models`），`ModelCatalog` 按后端缓存结果喂设置页下拉框。 |
+| Backend | `Backend/` | `IAiBackend` + DeepSeek / OpenAI / Ollama；`RemoteQwen` 复用 `OpenAiBackend`（独立配置槽，默认 `http://100.81.79.78:8080/v1`，可在设置页改）；`BackendFactory` 也供设置页“测试连接”使用。无流式 API。`ModelListClient` 拉 `GET /models`（Ollama `/api/tags`，回落 `/v1/models`），`ModelCatalog` 按后端缓存结果喂设置页下拉框。 |
 | Decision | `Decision/` | 战斗/非战斗决策、执行器、校验器、read tools。见 [decision-engine.md](decision-engine.md)。 |
 | Context | `Context/` | `ConversationContextManager`（跨回合记忆 + run prelude）与 `PromptSnapshot`（只给变化量）。prompt 只陈述事实，选择由人格驱动。 |
 | Personality | `Personality/` | `PersonalityStore` / `PersonalityProfile` / `PersonalityPromptBuilder` / `MemoryManager` / `RunReviewService`。内置 tactician / aggressive / cautious / chaos-seeker；游戏语言变化时重播内置文本，自定义档案不动。`RunReviewService` 每局结束写一条 `RunSummary` 记忆（放弃、dsh 驱动、关掉成长或长期记忆时跳过；按 run 起始时间 + seed 去重，因为胜利路径会调两次 `OnEnded`）。 |

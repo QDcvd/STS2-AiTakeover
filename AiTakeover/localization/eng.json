@@ -155,5 +155,12 @@
   "settings.solo.hotkey": "Toggle hotkey",
   "settings.solo.hotkey.desc": "Global hotkey that toggles AI takeover, e.g. F1, F2, H or Ctrl+F1. Leave empty to disable the hotkey.",
   "toast.hotkey_takeover_on": "AI takeover enabled",
-  "toast.hotkey_takeover_off": "AI takeover disabled"
+  "toast.hotkey_takeover_off": "AI takeover disabled",
+  "settings.backend.remoteqwen_key": "Remote Qwen API Key",
+  "settings.backend.remoteqwen_key.desc": "Key for the remote OpenAI-compatible endpoint. The saved key is never shown; use the clear row below to remove it.",
+  "settings.backend.remoteqwen_key.clear": "Clear Remote Qwen key",
+  "settings.backend.remoteqwen_key.clear.button": "Clear key",
+  "settings.backend.remoteqwen_key.clear.desc": "Remove the saved Remote Qwen key from this PC.",
+  "settings.backend.remoteqwen_model.pick": "Remote Qwen model list",
+  "settings.backend.remoteqwen_url": "Remote Qwen Base URL"
 }

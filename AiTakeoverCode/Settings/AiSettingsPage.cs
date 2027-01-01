@@ -21,7 +21,7 @@ public static class AiSettingsPage
 {
     private const string LogDir = ModPaths.LogDir;
 
-    private static readonly string[] BackendNames = ["DeepSeek", "OpenAI", "Ollama"];
+    private static readonly string[] BackendNames = ["DeepSeek", "OpenAI", "Ollama", "RemoteQwen"];
 
     // ---- AiSettings bindings ----
 
@@ -60,6 +60,14 @@ public static class AiSettingsPage
         B(s => s.OllamaModel, (s, v) => s.OllamaModel = v);
     private static readonly ModSettingsValueBinding<AiSettings, string> OllamaBaseUrl =
         B(s => s.OllamaBaseUrl, (s, v) => s.OllamaBaseUrl = v);
+
+    private static readonly ModSettingsValueBinding<AiSettings, string> RemoteQwenApiKey =
+        B(_ => "",
+            (s, v) => { if (!string.IsNullOrEmpty(v)) s.RemoteQwenApiKey = v; });
+    private static readonly ModSettingsValueBinding<AiSettings, string> RemoteQwenModel =
+        B(s => s.RemoteQwenModel, (s, v) => s.RemoteQwenModel = v);
+    private static readonly ModSettingsValueBinding<AiSettings, string> RemoteQwenBaseUrl =
+        B(s => s.RemoteQwenBaseUrl, (s, v) => s.RemoteQwenBaseUrl = v);
 
     private static readonly ModSettingsValueBinding<AiSettings, bool> EnableModelThinking =
         B(s => s.EnableModelThinking, (s, v) => s.EnableModelThinking = v);
@@ -239,6 +247,25 @@ public static class AiSettingsPage
                     ModSettingsButtonTone.Normal,
                     S("settings.backend.openai_key.clear.desc", "Remove the saved OpenAI key from this PC."))
                     .WithEntryVisibleWhen("openai_api_key_clear", () => IsBackend("OpenAI"))
+                .AddString("remoteqwen_api_key", S("settings.backend.remoteqwen_key", "Remote Qwen API Key"), RemoteQwenApiKey,
+                    placeholder: ApiKeyPlaceholder(s => s.RemoteQwenApiKey),
+                    description: S("settings.backend.remoteqwen_key.desc",
+                        "Key for the remote OpenAI-compatible endpoint. The saved key is never shown; use the clear row below to remove it."))
+                    .WithEntryVisibleWhen("remoteqwen_api_key", () => IsBackend("RemoteQwen"))
+                .AddDynamicChoice("remoteqwen_model", S("settings.backend.remoteqwen_model.pick", "Remote Qwen model list"),
+                    RemoteQwenModel,
+                    () => BuildModelOptions("RemoteQwen", AiSettingsStore.Current.RemoteQwenModel),
+                    description: S("settings.backend.model_pick.desc",
+                        "Models reported by the endpoint. Pick one to use it; “Fetch models” refreshes this list."),
+                    presentation: ModSettingsChoicePresentation.Dropdown)
+                    .WithEntryVisibleWhen("remoteqwen_model", () => IsBackend("RemoteQwen"))
+                .AddString("remoteqwen_base_url", S("settings.backend.remoteqwen_url", "Remote Qwen Base URL"), RemoteQwenBaseUrl)
+                    .WithEntryVisibleWhen("remoteqwen_base_url", () => IsBackend("RemoteQwen"))
+                .AddButton("remoteqwen_api_key_clear", S("settings.backend.remoteqwen_key.clear", "Clear Remote Qwen key"),
+                    S("settings.backend.remoteqwen_key.clear.button", "Clear key"), ClearRemoteQwenApiKey,
+                    ModSettingsButtonTone.Normal,
+                    S("settings.backend.remoteqwen_key.clear.desc", "Remove the saved Remote Qwen key from this PC."))
+                    .WithEntryVisibleWhen("remoteqwen_api_key_clear", () => IsBackend("RemoteQwen"))
                 .AddDynamicChoice("ollama_model", S("settings.backend.ollama_model.pick", "Ollama model list"),
                     OllamaModel,
                     () => BuildModelOptions("Ollama", AiSettingsStore.Current.OllamaModel),
@@ -486,6 +513,7 @@ public static class AiSettingsPage
         {
             "OpenAI" => settings.OpenAiModel,
             "Ollama" => settings.OllamaModel,
+            "RemoteQwen" => settings.RemoteQwenModel,
             _ => settings.DeepSeekModel
         };
     }
@@ -551,6 +579,9 @@ public static class AiSettingsPage
 
     private static void ClearOpenAiApiKey(IModSettingsUiActionHost host) =>
         ClearApiKey(host, OpenAiApiKey, s => s.OpenAiApiKey = "");
+
+    private static void ClearRemoteQwenApiKey(IModSettingsUiActionHost host) =>
+        ClearApiKey(host, RemoteQwenApiKey, s => s.RemoteQwenApiKey = "");
 
     private static void ClearApiKey(IModSettingsUiActionHost host,
         ModSettingsValueBinding<AiSettings, string> binding, Action<AiSettings> clear)

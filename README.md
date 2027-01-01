@@ -58,7 +58,7 @@
 
 | 分区 | 内容 |
 |---|---|
-| **AI 引擎** | 后端（DeepSeek / OpenAI / Ollama）、API Key、模型、Base URL、获取模型列表、连接测试、思考模式 |
+| **AI 引擎** | 后端（DeepSeek / OpenAI / Ollama / RemoteQwen）、API Key、模型、Base URL、获取模型列表、连接测试、思考模式 |
 | **决策** | 战斗决策超时（默认 30s）、非战斗决策上限（默认 45s）、选路跟队友窗口（默认 30s）、战斗回合硬上限、结束回合前检查手牌、非战斗重试次数、是否向 AI 展示牌堆内容、战斗内/战斗外只读工具开关、允许 AI 查看游戏画面（截图，仅视觉模型） |
 | **AI 托管** | 总开关「AI 托管」、**切换快捷键**（默认 `F1`，支持 `F2`、`H`、`Ctrl+F1` 等）、新局角色/进阶、「开始 AI 独自爬塔」、「暂停 / 继续」、AI 昵称 |
 | **外部 Agent（dsh）** | 启用外部 Agent 桥接、端口（默认 26333）、访问 token、允许操作、静默回退秒数 |
@@ -115,7 +115,7 @@ dotnet build AiTakeover.csproj -c Release
 | `AiTakeoverCode/Decision/` | 决策服务、提示词构建、校验、执行器、启发式 |
 | `AiTakeoverCode/Solo/` | 单人自动化（`SoloRunController` 等）与多人自动接管（`LocalTakeoverAutopilot`） |
 | `AiTakeoverCode/Patches/` | Harmony 补丁 |
-| `AiTakeoverCode/Backend/` | LLM 后端（DeepSeek / OpenAI 兼容 / Ollama） |
+| `AiTakeoverCode/Backend/` | LLM 后端（DeepSeek / OpenAI 兼容 / Ollama；RemoteQwen 为独立配置槽的 OpenAI 兼容后端，默认指向局域网/远程 Qwen 服务） |
 | `AiTakeoverCode/Settings/` | 设置模型与设置页 |
 | `AiTakeover/localization/` | 中英文本地化（打包进 `AiTakeover.pck`） |
 | `docs/` | 行为与开发文档 |
