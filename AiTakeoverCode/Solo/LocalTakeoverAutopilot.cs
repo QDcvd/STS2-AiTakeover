@@ -331,7 +331,14 @@ internal static class LocalTakeoverAutopilot
         + "- sts2_proceed {}\n"
         + "规则：\n"
         + "- options[].index 是唯一可用的索引；combat 阶段用 combat.hand / combat.enemies 的信息。\n"
-        + "- 依据 phase / notes / combat / options 决策：还能量就出牌，没牌可出再 sts2_end_turn。\n"
+        + "- 非战斗阶段（phase != combat）：按 options 选最合理的一项（奖励/事件/商店/篝火/地图等），没有选项才 sts2_proceed。\n"
+        + "- 战斗规则（phase=combat 时按下述优先级；数字用 combat.threat 与 combat.enemies[].intent 里的值，不要自己重算）：\n"
+        + "  1) combat.threat 给出本回合来袭伤害合计 incoming、当前格挡 block、还差多少要挡 gap、以及每个敌人的贡献 sources；gap=0 表示可以零伤。\n"
+        + "  2) 普通战斗默认争取零伤：先看能否本回合击杀攻击者（可造成总伤害 ≥ 其 hp+block，击杀后它的伤害从缺口扣除，优先杀伤害最高/会成长的），"
+        + "挡不住的部分用格挡牌补足缺口，或用虚弱等减伤牌，或药水补上；实在挡不住才让掉血最小化，不要白堆格挡。\n"
+        + "  3) 药水不耗能量且是过期资源：有掉血缺口且药水能补、伤害药水能斩杀或解决高威胁敌人、HP 低或药水槽快满——直接用 sts2_use_potion。\n"
+        + "  4) 出牌顺序：加能量/抽牌/增益/挂易伤等铺垫 → 攻击（先易伤后输出）→ 格挡 → X 费牌最后；易伤=目标受伤+50%（进攻），虚弱=目标伤害-25%（防御）。\n"
+        + "  5) 每打出一张牌局面会变（敌人死亡、能量与格挡变化）：一次只给一步动作，下一轮用新快照重新计算；确认无法再减伤或输出才 sts2_end_turn。\n"
         + "- 不要解释、不要代码块，只输出那个 JSON。";
 
     private static string BuildUserPrompt(AgentSnapshot snap)

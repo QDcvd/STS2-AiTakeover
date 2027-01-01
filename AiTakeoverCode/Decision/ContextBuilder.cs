@@ -1245,6 +1245,46 @@ public class ContextBuilder
     }
 
     /// <summary>Show which enemies are targeting which players, and whether the AI is in danger.</summary>
+    /// <summary>
+    /// 计算本回合敌人来袭伤害：对每个存活敌人的攻击意图取实际单段伤害并乘以段数
+    /// （已含敌方虚弱/力量与对玩家易伤等修正）。提示词与外部 Agent 快照共用同一份算术，避免模型自己推算。
+    /// </summary>
+    internal static (int Total, List<(int Index, string Name, int Damage)> Sources) ComputeIncomingDamage(CombatState state)
+    {
+        var sources = new List<(int Index, string Name, int Damage)>();
+        var total = 0;
+        if (state?.Enemies == null)
+            return (0, sources);
+
+        var players = state.Players?.Select(p => p.Creature).ToList() ?? new List<Creature>();
+        for (var i = 0; i < state.Enemies.Count; i++)
+        {
+            var enemy = state.Enemies[i];
+            if (!enemy.IsAlive || enemy.Monster?.NextMove == null)
+                continue;
+
+            var damage = 0;
+            foreach (var atk in enemy.Monster.NextMove.Intents.OfType<AttackIntent>())
+            {
+                try
+                {
+                    var single = atk.GetSingleDamage(players, enemy);
+                    var repeats = Math.Max(1, atk.Repeats);
+                    damage += single * repeats;
+                }
+                catch { /* 单条意图算不出来就跳过，不影响其它敌人 */ }
+            }
+
+            if (damage > 0)
+            {
+                sources.Add((i, enemy.Name, damage));
+                total += damage;
+            }
+        }
+
+        return (total, sources);
+    }
+
     private string BuildThreatAssessmentText(CombatState state, Player aiPlayer)
     {
         try
@@ -1252,45 +1292,25 @@ public class ContextBuilder
             var aiCreature = aiPlayer.Creature;
             if (aiCreature == null) return "";
 
-            // Find enemies attacking this turn
-            var attackingEnemies = state.Enemies
-                .Where(e => e.IsAlive && e.Monster?.NextMove?.Intents.Any(i => i is AttackIntent) == true)
-                .ToList();
-
-            if (attackingEnemies.Count == 0) return "";
-
-            // Estimate total incoming damage to AI
-            int totalIncoming = 0;
-            foreach (var enemy in attackingEnemies)
-            {
-                try
-                {
-                    var atkIntents = enemy.Monster!.NextMove!.Intents.OfType<AttackIntent>();
-                    foreach (var atk in atkIntents)
-                    {
-                        totalIncoming += atk.GetSingleDamage(
-                            state.Players.Select(p => p.Creature),
-                            enemy);
-                    }
-                }
-                catch { /* skip if damage calc fails */ }
-            }
+            var (totalIncoming, sources) = ComputeIncomingDamage(state);
+            if (totalIncoming <= 0) return "";
 
             var block = aiCreature.Block;
             var hp = aiCreature.CurrentHp;
-            var netDmg = Math.Max(0, totalIncoming - block);
+            var gap = Math.Max(0, totalIncoming - block);
 
-            if (totalIncoming > 0)
-            {
-                var dangerLabel = netDmg >= hp ? "!!致死!!" :
-                                  netDmg > hp / 2 ? "危险" :
-                                  block >= totalIncoming ? "安全" : "";
-                var threat = $"预计受到{totalIncoming}点伤害";
-                if (block > 0) threat += $" 格挡{block}";
-                threat += $" 净伤害{netDmg}/{hp}HP";
-                if (!string.IsNullOrEmpty(dangerLabel)) threat += $" {dangerLabel}";
-                return threat;
-            }
+            var dangerLabel = gap >= hp ? "!!致死!!" :
+                              gap > hp / 2 ? "危险" :
+                              gap == 0 ? "可完全格挡" : "";
+
+            var sb = new StringBuilder();
+            sb.Append($"本回合来袭伤害合计{totalIncoming}（已按多段/易伤/虚弱修正）");
+            sb.Append($" 当前格挡{block} 还差{gap}点要挡 HP{hp}");
+            if (sources.Count > 0)
+                sb.Append(" 来源:" + string.Join(" ", sources.Select(x => $"[#{x.Index}]{x.Name}→{x.Damage}")));
+            if (!string.IsNullOrEmpty(dangerLabel))
+                sb.Append($" {dangerLabel}");
+            return sb.ToString();
         }
         catch { }
 

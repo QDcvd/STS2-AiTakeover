@@ -613,6 +613,30 @@ internal static class AgentSnapshotBuilder
             enemyIndex++;
         }
 
+        // 本回合来袭伤害/格挡缺口由程序算好，模型只看不算（多段、易伤、虚弱都已折算）。
+        if (state != null)
+        {
+            var (incoming, sources) = ContextBuilder.ComputeIncomingDamage(state);
+            var block = player.Creature.Block;
+            var sourcesJson = new JsonArray();
+            foreach (var src in sources)
+            {
+                sourcesJson.Add(new JsonObject
+                {
+                    ["enemy"] = $"#{src.Index}",
+                    ["name"] = src.Name,
+                    ["damage"] = src.Damage
+                });
+            }
+            combatJson["threat"] = new JsonObject
+            {
+                ["incoming"] = incoming,
+                ["block"] = block,
+                ["gap"] = Math.Max(0, incoming - block),
+                ["sources"] = sourcesJson
+            };
+        }
+
         ctx.Json["combat"] = combatJson;
 
         // Two living enemies with the same display name cannot be told apart by name: say so, because

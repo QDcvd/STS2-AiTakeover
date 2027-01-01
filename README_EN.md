@@ -77,6 +77,7 @@ Besides the built-in backend, an external agent can drive your local player thro
 
 ## Other features
 
+- **Combat math + rules**: the mod computes this turn's incoming damage, current block, remaining gap and per-enemy contribution (multi-hit, Vulnerable and Weak already folded in). Combat prompts carry a priority rule set: read the gap first, aim for zero damage when possible (lethal first, then block/debuff to cover the gap, potions as a last resort), minimize HP loss otherwise and kill the highest-threat enemy, drink potions instead of hoarding them, play in order (setup -> attacks -> block -> X-cost last) and never confuse Vulnerable (+50% damage taken) with Weak (-25% damage dealt);
 - **Reads the table**: combat prompts include hand, draw/discard/exhaust pile contents (never the order); read-only tools for piles, relics, potions, map and deck stats; optional screenshot tool for vision models;
 - **Localized**: settings page and messages follow the game language (Simplified Chinese / English).
 

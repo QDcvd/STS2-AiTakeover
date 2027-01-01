@@ -13,12 +13,20 @@ AI 的每一个决定都走 `DecisionService`：战斗内用回合循环 + `Comb
 - 退路：`DecisionValidator.ApplyFallback` 本地启发式，优先级 攻击 → 技能 → 能力。
 - dsh 驱动时执行器跳过 Phase 3、最多 6 pass（见 [dsh-agent-bridge.md](dsh-agent-bridge.md)）；多人下这套差异必须由战斗计划的 `externalBrain` 传递（见 [multiplayer-sync.md](multiplayer-sync.md)）。
 
+### 1.1 战斗提示词与「来袭伤害」算术
+
+- `ContextBuilder.ComputeIncomingDamage` 统一计算本回合来袭伤害：对每个存活敌人的 `AttackIntent` 取 `GetSingleDamage(players, owner)` **并乘以 `Repeats`（多段攻击）**，汇总为总伤害与逐敌人来源（已含敌方虚弱/力量、对己方易伤等修正）。
+- 战斗快照的「威胁」行由程序直接给出真值：`本回合来袭伤害合计X（已按多段/易伤/虚弱修正） 当前格挡B 还差G点要挡 HP H 来源:[#n]名字→伤害 ... 危险标签`，模型不需要自己推算缺口。
+- 外部 Agent / 多人托管的快照（`AgentSnapshot`）在 `combat.threat` 里给出同一份算术：`{ incoming, block, gap, sources:[{ enemy, name, damage }] }`。
+- 系统提示里的【战斗决策规则】按优先级约束战斗决策：① 读威胁行算缺口；② 普通战斗争取零伤（斩杀优先 → 格挡/减伤补足 → 药水辅助），挡不住才最小化掉血并优先杀高伤害敌人，每出一张牌重算；③ 药水不耗能量、是过期资源，该喝就喝；④ 出牌顺序（能量/抽牌/铺垫 → 攻击 → 格挡 → X 费最后，先易伤后输出）；⑤ 区分易伤（受伤 +50%）与虚弱（伤害 −25%）；⑥ Boss/高成长敌人可接受掉血换击杀速度；⑦ 结束回合前复查可减伤的牌与药水。
+- 规则来源：Claude Slays the Spire 的 Full Block Algorithm、sts2-coachless 的 `TurnPlanner`（枚举零伤方案）、以及 ST-S2 规则层的实测经验（把引擎算好的数值直接给模型，不让模型自行做算术）。
+
 ## 2. 非战斗决策
 
 `DecisionService` 按房间提供：`DecideCardRewardAsync`、`DecideRestSiteAsync`、`DecideShopAsync`、`DecideEventAsync`、`DecideMapNavigationAsync`、`DecideTreasureRelicAsync`。
 
-- 非战斗请求走 `SendNonCombatDecisionWithRetryAsync`：重试次数 `NonCombatRetryCount`（默认 2），第 n 次重试前等 `500ms × n`。
-- `NonCombatDecisionTimeoutMs`（默认 30s，`DecisionService.OutOfCombatTimeoutMs`）既是请求超时，也是房间补丁用的外层上限。
+- 非战斗请求走 `SendNonCombatDecisionWithRetryAsync`：**第一次超时即返回失败并立即走兜底**（不再重试，避免叠加等待）；只有网络/HTTP 类错误才按 `NonCombatRetryCount`（默认 2）重试。
+- `NonCombatDecisionTimeoutMs`（默认 45s）既是请求超时，也是房间补丁用的外层上限；`DecisionTimeoutMs` 默认 30s。
 - 休息处 SMITH 支持 `upgrade_indices` 指定升级哪几张牌（上限取 `GameCompat.SmithCount`）。
 
 ## 3. Prompt 组成
