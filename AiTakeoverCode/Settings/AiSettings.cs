@@ -39,14 +39,14 @@ public sealed class AiSettings
 
     // ---- Decision ----
 
-    public int DecisionTimeoutMs { get; set; } = 10000;
+    public int DecisionTimeoutMs { get; set; } = 30000;
 
     /// <summary>
     /// Upper bound for one out-of-combat decision (card reward / map / shop / rest site / treasure /
     /// event / card selection): used both as the single request timeout and as the outer cap the room
     /// patches apply around the decision. 非战斗决策的上限时间（单次请求超时 + 房间补丁外层上限）。
     /// </summary>
-    public int NonCombatDecisionTimeoutMs { get; set; } = 15000;
+    public int NonCombatDecisionTimeoutMs { get; set; } = 45000;
 
     /// <summary>
     /// 多人地图投票：AI 调用模型前先等待队友投票的最长时间（秒）。窗口内任一队友投出可达节点，

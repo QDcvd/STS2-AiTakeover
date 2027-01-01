@@ -42,7 +42,7 @@ Logs live in `%AppData%\SlayTheSpire2\logs\`.
 
 - Polls a state snapshot every 250ms (`controlled.kind=local`), sends the JSON to the active backend and expects exactly one `{"call": "...", "args": {...}}`;
 - Allowed tools are local-player actions only: `sts2_play_card / sts2_play_cards / sts2_use_potion / sts2_end_turn / sts2_choose / sts2_select_cards / sts2_proceed / sts2_decide`;
-- **Timeouts**: 10s per combat request (`DecisionTimeoutMs`), 15s out of combat (`NonCombatDecisionTimeoutMs`), both configurable;
+- **Timeouts**: 30s per combat request (`DecisionTimeoutMs`), 45s out of combat (`NonCombatDecisionTimeoutMs`), both configurable;
 - **Rule fallback** when the model times out / errors / returns an unusable action: play the first playable card (targeting the first living enemy when needed), otherwise end turn; card-selection screens are tried with 1, 2, 3... picks until the game's range fits; other phases pick the first option or proceed. Each snapshot token is acted on once; a failed action backs off 3s and retries, so teammates are never stuck;
 - **Wait for teammates on the map**: within `MapVoteFollowSeconds` (default 30s), if a human teammate has voted for a reachable node the AI follows that vote without asking the model; only after the window expires does the model decide. 0 disables waiting;
 - **Parked card-selection decisions**: hand/pile selections are taken over by the mod and answered by the same backend (`sts2_decide`); on timeout it picks `min_select` cards, then falls back to the heuristic;
@@ -57,7 +57,7 @@ Full `SoloRunController` automation: routing, combat, rewards, shop, rest site, 
 | Page | Contents |
 |---|---|
 | **AI Engine** | Backend (DeepSeek / OpenAI / Ollama), API key, model, base URL, fetch models, connection test, thinking mode |
-| **Decisions** | Combat timeout (10s), out-of-combat limit (15s), map-vote follow window (30s), combat turn hard limit, end-turn hand guard, out-of-combat retries, pile detail, read tools (in/out of combat), screenshot tool (vision models) |
+| **Decisions** | Combat timeout (30s), out-of-combat limit (45s), map-vote follow window (30s), combat turn hard limit, end-turn hand guard, out-of-combat retries, pile detail, read tools (in/out of combat), screenshot tool (vision models) |
 | **AI Takeover** | Master switch, **toggle hotkey** (default `F1`; `F2`, `H`, `Ctrl+F1` ...; empty disables), solo character / ascension, "Start AI solo climb", "Pause / Resume AI", AI nickname |
 | **External Agent (dsh)** | Enable bridge, port (26333), token, allow actions, silence fallback seconds |
 | **Maintenance** | Content cache auto-refresh / rebuild, decision & traffic log switches, log retention, open log folder, reset settings |
@@ -127,7 +127,7 @@ The build deploys the loader (`AiTakeover.dll`), the content variant for your ga
 ## Known limitations
 
 - Quality follows the model you configure; small local models make worse decisions, and timeouts/errors fall back to rules;
-- In multiplayer, the worst case for a teammate waiting on you is "model timeout (10s) + fallback action"; on the map it is up to `MapVoteFollowSeconds` (30s) extra;
+- In multiplayer, the worst case for a teammate waiting on you is "model timeout (30s) + fallback action"; on the map it is up to `MapVoteFollowSeconds` (30s) extra;
 - Game version differences between peers (e.g. `0.111.1` vs `0.115.0`) are still rejected by the game's handshake — that is vanilla behaviour, not the mod.
 
 ## Credits

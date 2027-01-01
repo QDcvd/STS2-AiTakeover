@@ -55,8 +55,8 @@ max_select` 与候选牌表），由本模块调用同一个后端作答，再�
 
 | 配置项 | 默认 | 用途 |
 |---|---|---|
-| `DecisionTimeoutMs` | 10000 | 战斗阶段单次模型请求上限（也用于挂起决策的模型预算） |
-| `NonCombatDecisionTimeoutMs` | 15000 | 非战斗阶段单次模型请求上限；挂起决策的外层上限 |
+| `DecisionTimeoutMs` | 30000 | 战斗阶段单次模型请求上限（也用于挂起决策的模型预算） |
+| `NonCombatDecisionTimeoutMs` | 45000 | 非战斗阶段单次模型请求上限；挂起决策的外层上限 |
 | `MapVoteFollowSeconds` | 30 | 地图阶段等队友投票的窗口，0 = 不等 |
 
 ## 验证方式
