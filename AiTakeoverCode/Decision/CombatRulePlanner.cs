@@ -276,6 +276,8 @@ internal static class CombatRulePlanner
     private static readonly Regex DrawEn = new(@"[Dd]raw\s+(\d+)\s+card", RegexOptions.Compiled);
     private static readonly Regex StrengthZh = new(@"获得\s*(\d+)\s*点力量", RegexOptions.Compiled);
     private static readonly Regex StrengthEn = new(@"[Gg]ain\s+(\d+)\s+Strength", RegexOptions.Compiled);
+    private static readonly Regex SummonZh = new(@"召唤\s*(\d+)", RegexOptions.Compiled);
+    private static readonly Regex SummonEn = new(@"Summon\s+(\d+)", RegexOptions.Compiled);
 
     private sealed class CardFeatures
     {
@@ -284,6 +286,8 @@ internal static class CombatRulePlanner
         public int EnergyGain;
         public int Draw;
         public int StrengthGain;
+        /// <summary>「召唤X」给奥斯提（手）增加的生命池：存活时等于额外承伤护盾。</summary>
+        public int Summon;
         public bool AppliesWeak;
         public bool AppliesVulnerable;
         public bool Aoe;
@@ -314,6 +318,10 @@ internal static class CombatRulePlanner
             f.StrengthGain += ParseInt(m, 1);
         foreach (Match m in StrengthEn.Matches(desc))
             f.StrengthGain += ParseInt(m, 1);
+        foreach (Match m in SummonZh.Matches(desc))
+            f.Summon += ParseInt(m, 1);
+        foreach (Match m in SummonEn.Matches(desc))
+            f.Summon += ParseInt(m, 1);
 
         f.AppliesWeak = desc.Contains("虚弱", StringComparison.Ordinal)
                         || desc.Contains("Weak", StringComparison.OrdinalIgnoreCase);
@@ -449,6 +457,9 @@ internal static class CombatRulePlanner
 
             if (bestFeatures.Block > 0)
                 block += EffectiveBlock(bestFeatures.Block, input.SelfFrail);
+            // 召唤X给奥斯提加的生命池，同样能顶住本回合未格挡伤害（近似按格挡计入）。
+            if (bestFeatures.Summon > 0)
+                block += bestFeatures.Summon;
 
             if (bestFeatures.Damage > 0)
             {
@@ -576,6 +587,8 @@ internal static class CombatRulePlanner
         {
             if (effectiveBlock > 0)
                 score += Math.Min(effectiveBlock, gap) * 40.0;
+            if (f.Summon > 0)
+                score += Math.Min(f.Summon, gap) * 32.0; // 奥斯提能当盾：召唤X≈护盾/血池
             if (f.AppliesWeak && targetIdx >= 0 && targetIdx < enemies.Count)
             {
                 var target = enemies[targetIdx];
@@ -583,10 +596,10 @@ internal static class CombatRulePlanner
                     score += Math.Min(Math.Max(1, target.Incoming / 4), gap) * 30.0;
             }
         }
-        else if (effectiveBlock > 0)
+        else if (effectiveBlock > 0 || f.Summon > 0)
         {
-            // 缺口已经是 0 时格挡价值很低（提示词：不要白堆格挡）。
-            score += effectiveBlock * 1.0;
+            // 缺口已经是 0 时格挡价值很低（提示词：不要白堆格挡）；奥斯提血量储备略高于格挡。
+            score += effectiveBlock * 1.0 + f.Summon * 2.0;
         }
 
         // 3. 铺垫牌：能量/抽牌/易伤/力量/能力。

@@ -197,6 +197,20 @@ public class ContextBuilder
         if (powers != null && powers.Any())
             sb.AppendLine($"  状态: {string.Join(" | ", powers.Select(FormatPowerBrief))}");
 
+        // 亡灵契约师的奥斯提（手）：存活时会替本体承受未被格挡的攻击伤害，召唤X≈护盾/血池。
+        try
+        {
+            var osty = aiPlayer.Osty;
+            if (osty != null)
+            {
+                var state = osty.IsAlive
+                    ? "存活（会替你承受未被格挡的攻击伤害）"
+                    : "已倒下（打出「召唤X」可复活并恢复生命）";
+                sb.AppendLine($"  奥斯提(手): HP{osty.CurrentHp}/{osty.MaxHp} {state}");
+            }
+        }
+        catch { /* 非亡灵契约师或接口变化时忽略 */ }
+
         // 手牌详情
         if (combat != null)
         {
