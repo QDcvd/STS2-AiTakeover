@@ -14,8 +14,12 @@ public sealed partial class TakeoverHotkeyNode : Node
 {
     public const string DefaultHotkey = "F1";
 
-    private Label? _banner;
+    private PanelContainer? _banner;
+    private Label? _bannerLabel;
     private ulong _bannerHideAtMs;
+    private bool _bannerDragging;
+    private bool _bannerUserPositioned;
+    private Vector2 _bannerDragOffset;
 
     /// <summary>Attaches one hotkey node under the game root. 挂载快捷键节点。</summary>
     public static void EnsureAttached(Node gameRoot)
@@ -31,50 +35,119 @@ public sealed partial class TakeoverHotkeyNode : Node
 
     public override void _Ready()
     {
-        // 屏幕上方居中的提示条：按快捷键切换时告诉玩家当前是开还是关。
+        // 屏幕上方居中的提示条：按快捷键切换时告诉玩家当前是开还是关；可用鼠标按住拖动位置。
         var layer = new CanvasLayer { Name = "AiTakeoverHotkeyBanner", Layer = 100 };
         AddChild(layer);
+
+        var style = new StyleBoxFlat
+        {
+            BgColor = new Color(0f, 0f, 0f, 0.55f),
+            CornerRadiusTopLeft = 8,
+            CornerRadiusTopRight = 8,
+            CornerRadiusBottomLeft = 8,
+            CornerRadiusBottomRight = 8,
+            ContentMarginLeft = 22,
+            ContentMarginRight = 22,
+            ContentMarginTop = 8,
+            ContentMarginBottom = 8
+        };
+
+        var panel = new PanelContainer
+        {
+            Name = "BannerPanel",
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Stop,
+            MouseDefaultCursorShape = Control.CursorShape.Drag
+        };
+        panel.AddThemeStyleboxOverride("panel", style);
 
         var label = new Label
         {
             Name = "BannerLabel",
-            Visible = false,
             MouseFilter = Control.MouseFilterEnum.Ignore,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
+            Text = ""
         };
-        label.AnchorLeft = 0f;
-        label.AnchorRight = 1f;
-        label.AnchorTop = 0f;
-        label.AnchorBottom = 0f;
-        label.OffsetLeft = 0f;
-        label.OffsetRight = 0f;
-        label.OffsetTop = 88f;
-        label.OffsetBottom = 150f;
         label.AddThemeFontSizeOverride("font_size", 30);
         label.AddThemeColorOverride("font_color", Colors.White);
-        label.AddThemeColorOverride("font_outline_color", Colors.Black);
-        label.AddThemeConstantOverride("outline_size", 8);
-        layer.AddChild(label);
-        _banner = label;
+        panel.AddChild(label);
+
+        layer.AddChild(panel);
+        panel.GuiInput += OnBannerGuiInput;
+        _banner = panel;
+        _bannerLabel = label;
     }
 
     public override void _Process(double delta)
     {
         if (_banner == null || !GodotObject.IsInstanceValid(_banner) || !_banner.Visible)
             return;
+        if (_bannerDragging)
+            return; // 拖动中不自动消失，松手后再计时
         if (Time.GetTicksMsec() >= _bannerHideAtMs)
             _banner.Visible = false;
     }
 
     private void ShowBanner(string text, Color color)
     {
+        if (_banner == null || !GodotObject.IsInstanceValid(_banner) || _bannerLabel == null)
+            return;
+
+        _bannerLabel.Text = text;
+        _bannerLabel.AddThemeColorOverride("font_color", color);
+        _banner.Visible = true;
+        _banner.Size = _banner.GetCombinedMinimumSize(); // 按新文本重新量尺寸
+
+        if (!_bannerUserPositioned)
+        {
+            var vp = _banner.GetViewportRect().Size;
+            _banner.Position = new Vector2(Mathf.Max(0f, (vp.X - _banner.Size.X) * 0.5f), 88f);
+        }
+        ClampBannerToViewport();
+        _bannerHideAtMs = Time.GetTicksMsec() + 2400;
+    }
+
+    /// <summary>按住提示条拖动，松手后把位置留在松手处（下次切换提示仍出现在那里）。</summary>
+    private void OnBannerGuiInput(InputEvent @event)
+    {
         if (_banner == null || !GodotObject.IsInstanceValid(_banner))
             return;
-        _banner.Text = text;
-        _banner.AddThemeColorOverride("font_color", color);
-        _banner.Visible = true;
-        _bannerHideAtMs = Time.GetTicksMsec() + 2400;
+
+        switch (@event)
+        {
+            case InputEventMouseButton mb when mb.ButtonIndex == MouseButton.Left:
+                if (mb.Pressed)
+                {
+                    _bannerDragging = true;
+                    _bannerDragOffset = _banner.GetGlobalMousePosition() - _banner.Position;
+                }
+                else if (_bannerDragging)
+                {
+                    _bannerDragging = false;
+                    _bannerHideAtMs = Time.GetTicksMsec() + 1800;
+                }
+                _banner.AcceptEvent();
+                break;
+
+            case InputEventMouseMotion when _bannerDragging:
+                _banner.Position = _banner.GetGlobalMousePosition() - _bannerDragOffset;
+                _bannerUserPositioned = true;
+                ClampBannerToViewport();
+                _banner.AcceptEvent();
+                break;
+        }
+    }
+
+    private void ClampBannerToViewport()
+    {
+        if (_banner == null || !GodotObject.IsInstanceValid(_banner))
+            return;
+
+        var vp = _banner.GetViewportRect().Size;
+        var size = _banner.Size;
+        var pos = _banner.Position;
+        pos.X = Mathf.Clamp(pos.X, 0f, Mathf.Max(0f, vp.X - size.X));
+        pos.Y = Mathf.Clamp(pos.Y, 0f, Mathf.Max(0f, vp.Y - size.Y));
+        _banner.Position = pos;
     }
 
     public override void _UnhandledKeyInput(InputEvent @event)
