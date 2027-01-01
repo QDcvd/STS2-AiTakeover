@@ -1,14 +1,25 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using GodotObject = Godot.GodotObject;
+using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Context;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Map;
+using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
+using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Nodes.Rooms;
+using MegaCrit.Sts2.Core.Nodes.Screens;
+using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
+using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
 using MegaCrit.Sts2.Core.Runs;
 using AiTakeover.AiTakeoverCode.Agent;
 using AiTakeover.AiTakeoverCode.Backend;
 using AiTakeover.AiTakeoverCode.Compat;
 using AiTakeover.AiTakeoverCode.Decision;
+using AiTakeover.AiTakeoverCode.Patches;
 using AiTakeover.AiTakeoverCode.Settings;
 
 namespace AiTakeover.AiTakeoverCode.Solo;
@@ -56,6 +67,7 @@ internal static class LocalTakeoverAutopilot
     private static string _mapWaitedToken = "";
     private static string _lastDecisionId = "";
     private static long _retryAfterTicks;
+    private static bool _shopLeaveRequested;
 
     /// <summary>设置开关：AI 托管（AI 接管我本人）。</summary>
     public static bool IsEnabled
@@ -162,6 +174,9 @@ internal static class LocalTakeoverAutopilot
                     continue;
                 }
 
+                if (snap.Phase != "shop")
+                    _shopLeaveRequested = false;
+
                 if (!snap.Actionable || snap.AiControlled)
                     continue;
                 if (!DrivenPhases.Contains(snap.Phase))
@@ -195,20 +210,26 @@ internal static class LocalTakeoverAutopilot
         if (manager == null)
             return;
 
-        var call = await AskModelAsync(snap, ct);
+        var calls = await AskDecisionServiceAsync(snap, ct);
         bool executed = false;
-        if (call is { } modelCall)
+        bool allOk = true;
+        if (calls is { Count: > 0 })
         {
-            var result = Execute(modelCall.Call, modelCall.Args);
-            if (result.Ok)
+            foreach (var modelCall in calls)
             {
-                executed = true;
-                MainFile.Logger.Info($"[Takeover] {snap.Phase} → {modelCall.Call} {modelCall.Args.ToJsonString()} ({result.Detail})");
-                await Task.Delay(Math.Clamp(result.ObserveMs, 0, 2000), ct);
-            }
-            else
-            {
-                MainFile.Logger.Warn($"[Takeover] 模型动作失败 [{modelCall.Call}]: {result.Detail}");
+                var result = Execute(modelCall.Call, modelCall.Args);
+                if (result.Ok)
+                {
+                    executed = true;
+                    MainFile.Logger.Info($"[Takeover] {snap.Phase} → {modelCall.Call} {modelCall.Args.ToJsonString()} ({result.Detail})");
+                    await Task.Delay(Math.Clamp(result.ObserveMs, 0, 2000), ct);
+                }
+                else
+                {
+                    allOk = false;
+                    MainFile.Logger.Warn($"[Takeover] 模型动作失败 [{modelCall.Call}]: {result.Detail}");
+                    break;
+                }
             }
         }
 
@@ -229,9 +250,17 @@ internal static class LocalTakeoverAutopilot
 
         if (executed)
         {
-            // 同一个快照 token 只执行一次；局面变了（token 变）才会再决策。
-            _lastToken = snap.Token;
-            Volatile.Write(ref _retryAfterTicks, 0);
+            if (allOk)
+            {
+                // 同一个快照 token 只执行一次；局面变了（token 变）才会再决策。
+                _lastToken = snap.Token;
+                Volatile.Write(ref _retryAfterTicks, 0);
+            }
+            else
+            {
+                // 计划只执行了一部分：不锁定 token，短退避后按新局面重新决策。
+                Volatile.Write(ref _retryAfterTicks, Environment.TickCount64 + 1500);
+            }
         }
         else
         {
@@ -262,50 +291,84 @@ internal static class LocalTakeoverAutopilot
         }
     }
 
-    // ---- 模型决策 -----------------------------------------------------------------------
+    // ---- 决策：复用单人的 DecisionService 提示词与规则 ---------------------------------------
 
-    private static async Task<AgentCall?> AskModelAsync(AgentSnapshot snap, CancellationToken ct)
+    private sealed class SnapOption
+    {
+        public int Index;
+        public string Kind = "";
+        public string Label = "";
+        public string Detail = "";
+        public bool Enabled = true;
+    }
+
+    private static List<SnapOption> ReadOptions(AgentSnapshot snap)
+    {
+        var list = new List<SnapOption>();
+        if (snap.Json["options"] is not JsonArray options)
+            return list;
+
+        foreach (var node in options)
+        {
+            if (node is not JsonObject option)
+                continue;
+            try
+            {
+                list.Add(new SnapOption
+                {
+                    Index = option["index"] is JsonValue idx && idx.TryGetValue<int>(out var i)
+                        ? i
+                        : list.Count,
+                    Kind = option["kind"]?.GetValue<string>() ?? "",
+                    Label = option["label"]?.GetValue<string>() ?? "",
+                    Detail = option["detail"]?.GetValue<string>() ?? "",
+                    Enabled = option["enabled"] is not JsonValue en || !en.TryGetValue<bool>(out var b) || b
+                });
+            }
+            catch { /* 忽略异常选项 */ }
+        }
+
+        return list;
+    }
+
+    private static Player? GetLocalPlayerOnMain()
+    {
+        var state = RunManager.Instance?.DebugOnlyGetState();
+        if (state == null)
+            return null;
+        return LocalContext.NetId is ulong localId ? state.GetPlayer(localId) : null;
+    }
+
+    private static Player? GetLocalPlayer() => MainThread.Invoke(GetLocalPlayerOnMain);
+
+    /// <summary>
+    /// 按快照阶段走单人同一套 DecisionService 决策（提示词、只读工具、记忆、超时/重试语义一致），
+    /// 返回值按顺序经 AgentActions 执行；返回 null 表示交给规则兜底。
+    /// </summary>
+    private static async Task<List<AgentCall>?> AskDecisionServiceAsync(AgentSnapshot snap, CancellationToken ct)
     {
         var manager = AiTakeoverManager.Instance;
-        if (manager == null)
+        if (manager == null || !manager.IsInitialized)
             return null;
-
-        var settings = AiSettingsStore.Current;
-        int timeoutMs = snap.Phase == "combat"
-            ? Math.Clamp(settings.DecisionTimeoutMs, 3000, 60000)
-            : Math.Clamp(settings.NonCombatDecisionTimeoutMs, 3000, 60000);
-
-        var request = new AiRequest
-        {
-            SystemPrompt = BuildSystemPrompt(),
-            UserPrompt = BuildUserPrompt(snap),
-            Type = AiRequestType.Decision,
-            MaxTokens = 500,
-            Temperature = 0.2f,
-            EnableJsonMode = true
-        };
-
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(timeoutMs);
 
         try
         {
-            var response = await manager.BackendManager.SendAsync(request, timeout.Token);
-            if (!response.IsSuccess)
+            return snap.Phase switch
             {
-                MainFile.Logger.Warn($"[Takeover] 模型返回失败: {response.ErrorMessage}");
-                return null;
-            }
-
-            var call = ParseModelCall(response.Content);
-            if (call == null)
-                MainFile.Logger.Warn($"[Takeover] 无法解析模型动作: {Truncate(response.Content, 200)}");
-            return call;
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            MainFile.Logger.Info($"[Takeover] 模型超时（{timeoutMs}ms），走兜底");
-            return null;
+                "combat" => await DecideCombatAsync(manager, ct),
+                "map" => await DecideMapAsync(manager, snap, ct),
+                "rewards" => DecideRewards(snap),
+                "card_reward" => await DecideCardRewardAsync(manager, snap, ct),
+                "card_select" => await DecideCardSelectAsync(manager, snap, ct),
+                "card_choice" => await DecideCardChoiceAsync(manager, ct),
+                "relic_select" => await DecideRelicSelectAsync(manager, snap, ct),
+                "rune_select" => await DecideRuneSelectAsync(manager, ct),
+                "rest" => await DecideRestAsync(manager, ct),
+                "shop" => await DecideShopAsync(manager, ct),
+                "event" => await DecideEventAsync(manager, snap, ct),
+                "treasure_relic" => await DecideTreasureRelicAsync(manager, snap, ct),
+                _ => null
+            };
         }
         catch (OperationCanceledException)
         {
@@ -313,100 +376,578 @@ internal static class LocalTakeoverAutopilot
         }
         catch (Exception ex)
         {
-            MainFile.Logger.Warn($"[Takeover] 模型请求异常: {ex.Message}");
+            MainFile.Logger.Warn($"[Takeover] DecisionService 决策失败({snap.Phase}): {ex.Message}");
             return null;
         }
     }
 
-    private static string BuildSystemPrompt() =>
-        "你在代替玩家操作《杀戮尖塔 2》(Slay the Spire 2) 的多人对局。每回合你会收到一份游戏状态 JSON。\n"
-        + "你必须只输出一个 JSON 对象，格式：{\"call\": \"<工具名>\", \"args\": {...}}\n"
-        + "可用工具：\n"
-        + "- sts2_play_card {\"card\": \"<options 里的手牌 index 或卡名>\", \"target\": \"<敌人 #索引 或名称>\"}（需要目标时才给 target）\n"
-        + "- sts2_play_cards {\"cards\": [{\"card\": \"...\", \"target\": \"...\"}]}（按顺序一次打多张）\n"
-        + "- sts2_use_potion {\"potion\": \"<药水索引或名称>\", \"target\": \"...\"}（可选）\n"
-        + "- sts2_end_turn {}\n"
-        + "- sts2_choose {\"index\": <options 里的 index>}（地图/奖励/选牌/遗物/篝火/商店/事件/选目标 单选）\n"
-        + "- sts2_select_cards {\"indices\": [<options 里的 index>...]}（phase=card_select 时用，数量满足范围）\n"
-        + "- sts2_proceed {}\n"
-        + "规则：\n"
-        + "- options[].index 是唯一可用的索引；combat 阶段用 combat.hand / combat.enemies 的信息。\n"
-        + "- 非战斗阶段（phase != combat）：按 options 选最合理的一项（奖励/事件/商店/篝火/地图等），没有选项才 sts2_proceed。\n"
-        + "- 战斗规则（phase=combat 时按下述优先级；数字用 combat.threat 与 combat.enemies[].intent 里的值，不要自己重算）：\n"
-        + "  1) combat.threat 给出本回合来袭伤害合计 incoming、当前格挡 block、还差多少要挡 gap、以及每个敌人的贡献 sources；gap=0 表示可以零伤。\n"
-        + "  2) 普通战斗默认争取零伤：先看能否本回合击杀攻击者（可造成总伤害 ≥ 其 hp+block，击杀后它的伤害从缺口扣除，优先杀伤害最高/会成长的），"
-        + "挡不住的部分用格挡牌补足缺口，或用虚弱等减伤牌，或药水补上；实在挡不住才让掉血最小化，不要白堆格挡。\n"
-        + "  3) 药水不耗能量且是过期资源：有掉血缺口且药水能补、伤害药水能斩杀或解决高威胁敌人、HP 低或药水槽快满——直接用 sts2_use_potion。\n"
-        + "  4) 出牌顺序：加能量/抽牌/增益/挂易伤等铺垫 → 攻击（先易伤后输出）→ 格挡 → X 费牌最后；易伤=目标受伤+50%（进攻），虚弱=目标伤害-25%（防御）。\n"
-        + "  5) 每打出一张牌局面会变（敌人死亡、能量与格挡变化）：一次只给一步动作，下一轮用新快照重新计算；确认无法再减伤或输出才 sts2_end_turn。\n"
-        + "- 不要解释、不要代码块，只输出那个 JSON。";
+    private static AgentCall Choose(int index) =>
+        new("sts2_choose", new JsonObject { ["index"] = index });
 
-    private static string BuildUserPrompt(AgentSnapshot snap)
+    private static AgentCall EndTurn() => new("sts2_end_turn", new JsonObject());
+
+    private static AgentCall Proceed() => new("sts2_proceed", new JsonObject());
+
+    private static void LogThink(AiTakeoverManager manager, string category, string? reason)
     {
-        var sb = new StringBuilder();
-        sb.AppendLine($"当前阶段: {snap.Phase}");
-        sb.AppendLine("当前状态 JSON:");
-        sb.AppendLine(Truncate(snap.Text, 14000));
-        sb.AppendLine("请输出一个 JSON 对象（{\"call\": ..., \"args\": ...}）。");
-        return sb.ToString();
+        if (!string.IsNullOrWhiteSpace(reason))
+            manager.AiLog.Log("AI_THINK", $"[{category}] {reason}");
     }
 
-    /// <summary>解析模型返回的 {"call": ...}；解析失败返回 null。</summary>
-    private static AgentCall? ParseModelCall(string content)
+    // ---- 战斗 ----------------------------------------------------------------------------
+
+    private static async Task<List<AgentCall>?> DecideCombatAsync(AiTakeoverManager manager, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(content))
+        var player = GetLocalPlayer();
+        if (player == null)
             return null;
 
-        string json;
+        var result = await manager.DecisionService.DecideCombatAsync(player, ct);
+        if (result.IsFallback)
+        {
+            manager.AiLog.LogDecisionFailure("AI 后端返回无效响应或超时");
+            return null;
+        }
+
+        manager.AiLog.LogDecision(result.Thinking, result.Actions);
+        if (result.DeferredActions.Count > 0)
+            manager.AiLog.LogDecision("", result.DeferredActions);
+
+        var calls = new List<AgentCall>();
+        var endTurn = false;
+
+        void AddAction(DecisionAction action)
+        {
+            switch (action.Type)
+            {
+                case "play_card":
+                case "deferred_attack":
+                    if (string.IsNullOrWhiteSpace(action.CardName))
+                        return;
+                    var playArgs = new JsonObject { ["card"] = action.CardName };
+                    if (!string.IsNullOrWhiteSpace(action.Target))
+                        playArgs["target"] = action.Target;
+                    calls.Add(new AgentCall("sts2_play_card", playArgs));
+                    break;
+                case "use_potion":
+                    if (string.IsNullOrWhiteSpace(action.PotionName))
+                        return;
+                    var potionArgs = new JsonObject { ["potion"] = action.PotionName };
+                    if (!string.IsNullOrWhiteSpace(action.Target))
+                        potionArgs["target"] = action.Target;
+                    calls.Add(new AgentCall("sts2_use_potion", potionArgs));
+                    break;
+                case "end_turn":
+                    endTurn = true;
+                    break;
+            }
+        }
+
+        foreach (var action in result.Actions)
+        {
+            if (action.Type == "end_turn")
+            {
+                endTurn = true;
+                continue;
+            }
+            AddAction(action);
+        }
+        foreach (var action in result.DeferredActions)
+            AddAction(action);
+
+        if (endTurn)
+            calls.Add(EndTurn());
+
+        return calls.Count > 0 ? calls : null;
+    }
+
+    // ---- 地图 ----------------------------------------------------------------------------
+
+    private static async Task<List<AgentCall>?> DecideMapAsync(AiTakeoverManager manager, AgentSnapshot snap, CancellationToken ct)
+    {
+        var player = GetLocalPlayer();
+        var options = ReadOptions(snap);
+        if (player == null || options.Count == 0)
+            return null;
+
+        var descriptions = options.Select(o => o.Label).ToList();
+        var (choice, reason) = await manager.DecisionService.DecideMapNavigationAsync(player, descriptions, ct);
+        if (choice < 0 || choice >= options.Count)
+            return null;
+
+        LogThink(manager, "地图", reason);
+        manager.AiLog.Log("AI_ACTION", $"选路: {options[choice].Label} | {reason}");
+        return new List<AgentCall> { Choose(options[choice].Index) };
+    }
+
+    // ---- 奖励 ----------------------------------------------------------------------------
+
+    /// <summary>单人由 RewardsSetOfferPatch 自动领取全部非卡牌奖励；多人快照里等价于依次点开已启用的奖励。</summary>
+    private static List<AgentCall>? DecideRewards(AgentSnapshot snap)
+    {
+        var options = ReadOptions(snap);
+        if (options.Count > 0)
+        {
+            var enabled = options.FirstOrDefault(o => o.Enabled);
+            if (enabled != null)
+                return new List<AgentCall> { Choose(enabled.Index) };
+        }
+
+        return new List<AgentCall> { Proceed() };
+    }
+
+    // ---- 卡牌奖励 ------------------------------------------------------------------------
+
+    private static async Task<List<AgentCall>?> DecideCardRewardAsync(AiTakeoverManager manager, AgentSnapshot snap, CancellationToken ct)
+    {
+        var player = GetLocalPlayer();
+        if (player == null)
+            return null;
+
+        var cards = MainThread.Invoke(() =>
+        {
+            var screen = NOverlayStack.Instance?.Peek() as NCardRewardSelectionScreen;
+            if (screen == null || !GodotObject.IsInstanceValid(screen))
+                return new List<CardModel>();
+            return AgentSnapshotBuilder.GetCardRewardHolders(screen)
+                .Select(h => h.CardModel)
+                .Where(c => c != null)
+                .Cast<CardModel>()
+                .ToList();
+        });
+
+        if (cards.Count == 0)
+            return null;
+
+        var options = ReadOptions(snap);
+        var (choice, reason) = await manager.DecisionService.DecideCardRewardAsync(player, cards, ct);
+        LogThink(manager, "选牌", reason);
+
+        if (choice >= 0 && choice < cards.Count)
+        {
+            var optionIndex = choice < options.Count ? options[choice].Index : choice;
+            manager.AiLog.Log("AI_ACTION", $"选牌: {cards[choice].Id} | {reason}");
+            return new List<AgentCall> { Choose(optionIndex) };
+        }
+
+        // -1 = 跳过：点第一个 alternative（跳过/其他）选项。
+        var alternative = options.FirstOrDefault(o => o.Kind == "alternative");
+        if (alternative != null)
+            return new List<AgentCall> { Choose(alternative.Index) };
+
+        return new List<AgentCall> { new("sts2_choose", new JsonObject { ["skip"] = true }) };
+    }
+
+    // ---- 卡牌网格选择（升级 / 移除 / 变换 / 通用选牌） -------------------------------------
+
+    private static async Task<List<AgentCall>?> DecideCardSelectAsync(AiTakeoverManager manager, AgentSnapshot snap, CancellationToken ct)
+    {
+        var player = GetLocalPlayer();
+        if (player == null)
+            return null;
+
+        var live = MainThread.Invoke(() =>
+        {
+            var screen = NOverlayStack.Instance?.Peek() as NCardGridSelectionScreen;
+            if (screen == null || !GodotObject.IsInstanceValid(screen))
+                return ((List<CardModel> Cards, int Min, int Max, string ScreenType, bool InCombat, List<int>? Pending)?)null;
+
+            var cards = AgentSnapshotBuilder.GetGridHolders(screen)
+                .Select(h => h.CardModel)
+                .Where(c => c != null)
+                .Cast<CardModel>()
+                .ToList();
+            var (min, max) = AgentSnapshotBuilder.GetGridSelectRange(screen);
+            var screenType = screen.GetType().Name;
+            var inCombat = CombatManager.Instance.IsInProgress;
+            var pending = screenType.Contains("Upgrade", StringComparison.OrdinalIgnoreCase)
+                ? manager.ConsumePendingRestSiteUpgradeIndices()
+                : null;
+
+            List<int>? pendingIndices = null;
+            if (pending is { Count: > 0 })
+            {
+                try
+                {
+                    var upgradable = player.Deck.Cards.Where(c => c.IsUpgradable).ToList();
+                    pendingIndices = new List<int>();
+                    foreach (var pendingIndex in pending)
+                    {
+                        if (pendingIndex < 0 || pendingIndex >= upgradable.Count)
+                            continue;
+                        var card = upgradable[pendingIndex];
+                        var holderIndex = cards.FindIndex(c => ReferenceEquals(c, card));
+                        if (holderIndex >= 0 && !pendingIndices.Contains(holderIndex))
+                            pendingIndices.Add(holderIndex);
+                    }
+                    if (pendingIndices.Count == 0)
+                        pendingIndices = null;
+                }
+                catch
+                {
+                    pendingIndices = null;
+                }
+            }
+
+            return (cards, min, max, screenType, inCombat, pendingIndices);
+        });
+
+        if (live == null || live.Value.Cards.Count == 0)
+            return null;
+
+        var allCards = live.Value.Cards;
+        var minSelect = Math.Clamp(live.Value.Min, 1, allCards.Count);
+        var maxSelect = Math.Clamp(live.Value.Max, minSelect, allCards.Count);
+        List<int> indices;
+        string reason;
+
+        if (live.Value.Pending is { Count: > 0 } pendingIndices)
+        {
+            indices = pendingIndices;
+            reason = "休息站 LLM 选牌";
+        }
+        else if (live.Value.InCombat || live.Value.ScreenType.Contains("Upgrade", StringComparison.OrdinalIgnoreCase))
+        {
+            var picked = CardGridSelectionPatch.PickCardsByHeuristic(
+                allCards, minSelect, maxSelect, live.Value.ScreenType);
+            indices = picked.Select(c => allCards.IndexOf(c)).Where(i => i >= 0).Distinct().ToList();
+            reason = "启发式选择";
+        }
+        else
+        {
+            var (selected, why) = await manager.DecisionService.DecideCardSelectionAsync(
+                player, allCards, minSelect, maxSelect, live.Value.ScreenType, ct);
+            indices = selected.Where(i => i >= 0 && i < allCards.Count).Distinct().ToList();
+            reason = why;
+        }
+
+        if (indices.Count < minSelect)
+        {
+            var picked = CardGridSelectionPatch.PickCardsByHeuristic(
+                allCards, minSelect, maxSelect, live.Value.ScreenType);
+            foreach (var card in picked)
+            {
+                var idx = allCards.IndexOf(card);
+                if (idx >= 0 && !indices.Contains(idx))
+                    indices.Add(idx);
+                if (indices.Count >= minSelect)
+                    break;
+            }
+        }
+        if (indices.Count > maxSelect)
+            indices = indices.Take(maxSelect).ToList();
+        if (indices.Count == 0)
+            return null;
+
+        LogThink(manager, live.Value.ScreenType, reason);
+        manager.AiLog.Log("AI_ACTION",
+            $"选牌: {string.Join(",", indices.Select(i => allCards[i].Title ?? allCards[i].Id.Entry))} | {reason}");
+
+        var indexArray = new JsonArray();
+        foreach (var i in indices)
+            indexArray.Add(i);
+        return new List<AgentCall>
+        {
+            new("sts2_select_cards", new JsonObject { ["indices"] = indexArray })
+        };
+    }
+
+    // ---- 选择卡牌（NChooseACardSelectionScreen） -------------------------------------------
+
+    private static async Task<List<AgentCall>?> DecideCardChoiceAsync(AiTakeoverManager manager, CancellationToken ct)
+    {
+        var player = GetLocalPlayer();
+        if (player == null)
+            return null;
+
+        var live = MainThread.Invoke(() =>
+        {
+            var screen = NOverlayStack.Instance?.Peek() as NChooseACardSelectionScreen;
+            if (screen == null || !GodotObject.IsInstanceValid(screen))
+                return ((List<CardModel> Cards, bool InCombat)?)null;
+            var cards = AgentSnapshotBuilder.GetCardChoiceHolders(screen)
+                .Select(h => h.CardModel)
+                .Where(c => c != null)
+                .Cast<CardModel>()
+                .ToList();
+            return (cards, CombatManager.Instance.IsInProgress);
+        });
+
+        if (live == null || live.Value.Cards.Count == 0)
+            return null;
+
+        var allCards = live.Value.Cards;
+        List<int> indices;
+        string reason;
+        if (live.Value.InCombat)
+        {
+            var picked = CardGridSelectionPatch.PickCardsByHeuristic(allCards, 1, 1, "ChooseACard");
+            indices = picked.Select(c => allCards.IndexOf(c)).Where(i => i >= 0).Distinct().ToList();
+            reason = "启发式选择";
+        }
+        else
+        {
+            var (selected, why) = await manager.DecisionService.DecideCardSelectionAsync(
+                player, allCards, 1, 1, "ChooseACard", ct);
+            indices = selected.Where(i => i >= 0 && i < allCards.Count).Distinct().ToList();
+            reason = why;
+        }
+
+        if (indices.Count == 0)
+            return null;
+
+        LogThink(manager, "选择卡牌", reason);
+        var choice = indices[0];
+        manager.AiLog.Log("AI_ACTION", $"选择卡牌: {allCards[choice].Title ?? allCards[choice].Id.Entry} | {reason}");
+        return new List<AgentCall> { Choose(choice) };
+    }
+
+    // ---- 选择遗物 / 宝箱遗物 --------------------------------------------------------------
+
+    private static async Task<List<AgentCall>?> DecideRelicSelectAsync(AiTakeoverManager manager, AgentSnapshot snap, CancellationToken ct)
+    {
+        var player = GetLocalPlayer();
+        if (player == null)
+            return null;
+
+        var relics = MainThread.Invoke(() =>
+        {
+            var screen = NOverlayStack.Instance?.Peek() as NChooseARelicSelection;
+            if (screen == null || !GodotObject.IsInstanceValid(screen))
+                return new List<RelicModel>();
+            return AgentSnapshotBuilder.GetRelicHolders(screen)
+                .Select(h => h.Relic?.Model)
+                .Where(m => m != null)
+                .Cast<RelicModel>()
+                .ToList();
+        });
+
+        if (relics.Count == 0)
+            return null;
+
+        var options = ReadOptions(snap);
+        if (relics.Count == 1)
+            return new List<AgentCall> { Choose(options.Count > 0 ? options[0].Index : 0) };
+
+        var (choice, reason) = await manager.DecisionService.DecideTreasureRelicAsync(player, relics, null, ct);
+        if (choice < 0 || choice >= relics.Count)
+            choice = TreasureRelicHeuristic.Pick(player, relics);
+        if (choice < 0 || choice >= relics.Count)
+            return null;
+
+        LogThink(manager, "选择遗物", reason);
+        var label = options.Count > choice ? options[choice].Label : relics[choice].Id.Entry;
+        manager.AiLog.Log("AI_ACTION", $"选择遗物: {label} | {reason}");
+        return new List<AgentCall> { Choose(options.Count > choice ? options[choice].Index : choice) };
+    }
+
+    private static async Task<List<AgentCall>?> DecideTreasureRelicAsync(AiTakeoverManager manager, AgentSnapshot snap, CancellationToken ct)
+    {
+        var player = GetLocalPlayer();
+        if (player == null)
+            return null;
+
+        var relics = MainThread.Invoke(() =>
+        {
+            var holders = AgentSnapshotBuilder.GetTreasureRelicHolders(NRun.Instance);
+            return holders
+                .Select(h => h.Relic?.Model)
+                .Where(m => m != null)
+                .Cast<RelicModel>()
+                .ToList();
+        });
+
+        if (relics.Count == 0)
+            return null;
+
+        var options = ReadOptions(snap);
+        if (relics.Count == 1)
+            return new List<AgentCall> { Choose(options.Count > 0 ? options[0].Index : 0) };
+
+        var (choice, reason) = await manager.DecisionService.DecideTreasureRelicAsync(player, relics, null, ct);
+        if (choice < 0 || choice >= relics.Count)
+            choice = TreasureRelicHeuristic.Pick(player, relics);
+        if (choice < 0 || choice >= relics.Count)
+            return null;
+
+        LogThink(manager, "宝箱遗物", reason);
+        manager.AiLog.Log("AI_ACTION", $"选择遗物: {relics[choice].Id.Entry} | {reason}");
+        return new List<AgentCall> { Choose(options.Count > choice ? options[choice].Index : choice) };
+    }
+
+    // ---- 海克斯符文 ----------------------------------------------------------------------
+
+    private static async Task<List<AgentCall>?> DecideRuneSelectAsync(AiTakeoverManager manager, CancellationToken ct)
+    {
+        var player = GetLocalPlayer();
+        if (player == null)
+            return null;
+
+        var relics = MainThread.Invoke(() =>
+        {
+            var screen = NOverlayStack.Instance?.Peek();
+            if (screen == null || !HextechRuneSelectSupport.IsScreen(screen))
+                return new List<RelicModel>();
+            if (HextechRuneSelectSupport.IsLocked(screen) || HextechRuneSelectSupport.IsGuarded(screen))
+                return new List<RelicModel>();
+            return HextechRuneSelectSupport.Options(screen);
+        });
+
+        if (relics.Count == 0)
+            return null;
+
+        var options = HextechRunesDecisionHandler.ExtractOptions(relics);
+        var (choice, _, reason) = await manager.DecisionService.DecideHextechRuneAsync(
+            player, options, null, ct, allowReroll: false);
+        if (choice < 0 || choice >= relics.Count)
+            choice = HextechRunesDecisionHandler.PickHeuristicFallback(player, options);
+        if (choice < 0 || choice >= relics.Count)
+            return null;
+
+        LogThink(manager, "海克斯符文", reason);
+        manager.AiLog.Log("AI_ACTION", $"选择符文: {options[choice].Name} | {reason}");
+        return new List<AgentCall> { Choose(choice) };
+    }
+
+    // ---- 休息站 --------------------------------------------------------------------------
+
+    private static async Task<List<AgentCall>?> DecideRestAsync(AiTakeoverManager manager, CancellationToken ct)
+    {
+        var player = GetLocalPlayer();
+        if (player == null)
+            return null;
+
+        var options = MainThread.Invoke(() => AgentSnapshotBuilder.GetRestOptions(player));
+        if (options.Count == 0)
+            return null;
+
+        var hp = player.Creature?.CurrentHp ?? 0;
+        var maxHp = player.Creature?.MaxHp ?? 1;
+        var decision = await manager.DecisionService.DecideRestSiteAsync(player, hp, maxHp, options, ct);
+        var pick = decision.Choice;
+        if (pick < 0 || pick >= options.Count)
+            return null;
+
+        if (options[pick].OptionId == "SMITH" && decision.UpgradeIndices.Count > 0)
+            manager.SetPendingRestSiteUpgradeIndices(decision.UpgradeIndices);
+        else
+            manager.SetPendingRestSiteUpgradeIndices(null);
+
+        LogThink(manager, "休息站", decision.Reason);
+        manager.AiLog.Log("AI_ACTION", $"休息站选择: {options[pick].OptionId} | {decision.Reason}");
+        return new List<AgentCall> { Choose(pick) };
+    }
+
+    // ---- 商店 ----------------------------------------------------------------------------
+
+    private static async Task<List<AgentCall>?> DecideShopAsync(AiTakeoverManager manager, CancellationToken ct)
+    {
+        var player = GetLocalPlayer();
+        if (player == null)
+            return null;
+
+        if (_shopLeaveRequested)
+            return new List<AgentCall> { Proceed() };
+
+        var live = MainThread.Invoke(() =>
+        {
+            var room = NMerchantRoom.Instance;
+            if (room == null || !GodotObject.IsInstanceValid(room))
+                return ((bool InventoryOpen, List<(int OptionIndex, ShopDecisionEntry Entry)> Entries)?)null;
+
+            var all = AgentSnapshotBuilder.GetShopEntries(room);
+            var affordable = new List<(int OptionIndex, ShopDecisionEntry Entry)>();
+            for (var i = 0; i < all.Count; i++)
+            {
+                var entry = all[i];
+                if (!entry.IsStocked || !entry.EnoughGold)
+                    continue;
+                affordable.Add((i, ShopDecisionFormatter.CreateShopDecisionEntry(entry)));
+            }
+            return (room.Inventory?.IsOpen == true, affordable);
+        });
+
+        if (live == null)
+            return null;
+
+        if (live.Value.Entries.Count == 0)
+        {
+            _shopLeaveRequested = true;
+            return new List<AgentCall> { Proceed() };
+        }
+
+        var decisionEntries = live.Value.Entries.Select(x => x.Entry).ToList();
+        var (choices, reason) = await manager.DecisionService.DecideShopAsync(player, decisionEntries, ct);
+        LogThink(manager, "商店", reason);
+
+        var valid = choices.Where(i => i >= 0 && i < decisionEntries.Count).Distinct().OrderBy(i => i).ToList();
+        if (valid.Count == 0)
+        {
+            manager.AiLog.Log("AI_ACTION", "离开商店");
+            _shopLeaveRequested = true;
+            return new List<AgentCall> { Proceed() };
+        }
+
+        var pick = valid[0];
+        manager.AiLog.Log("AI_ACTION", $"购买: {decisionEntries[pick].DisplayText}");
+        return new List<AgentCall> { Choose(live.Value.Entries[pick].OptionIndex) };
+    }
+
+    // ---- 事件 ----------------------------------------------------------------------------
+
+    private static AgentCall EventOptionCall(SnapOption option) =>
+        option.Kind is "proceed" or "dialogue" ? Proceed() : Choose(option.Index);
+
+    private static async Task<List<AgentCall>?> DecideEventAsync(AiTakeoverManager manager, AgentSnapshot snap, CancellationToken ct)
+    {
+        var player = GetLocalPlayer();
+        var options = ReadOptions(snap);
+        if (player == null || options.Count == 0)
+            return null;
+
+        var autoSnapshotIndex = MainThread.Invoke(() => FindAutomaticEventOptionIndex(player, options));
+        if (autoSnapshotIndex is { } autoIndex)
+        {
+            var autoOption = options.FirstOrDefault(o => o.Index == autoIndex) ?? options[0];
+            return new List<AgentCall> { EventOptionCall(autoOption) };
+        }
+
+        if (options.Count == 1)
+            return new List<AgentCall> { EventOptionCall(options[0]) };
+
+        var descs = options
+            .Select(o => string.IsNullOrWhiteSpace(o.Detail) ? o.Label : $"{o.Label} — {o.Detail}")
+            .ToList();
+        var (choice, reason) = await manager.DecisionService.DecideEventAsync(player, descs, ct);
+        if (choice < 0 || choice >= options.Count)
+            return null;
+
+        LogThink(manager, "事件", reason);
+        manager.AiLog.Log("AI_ACTION", $"事件: 选择选项 {choice} [{options[choice].Label}] | {reason}");
+        return new List<AgentCall> { EventOptionCall(options[choice]) };
+    }
+
+    private static int? FindAutomaticEventOptionIndex(Player player, List<SnapOption> options)
+    {
         try
         {
-            json = ResponseParser.ExtractJson(content);
-        }
-        catch
-        {
-            json = content;
-        }
-
-        if (string.IsNullOrWhiteSpace(json))
-            return null;
-
-        try
-        {
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
+            var evt = RunManager.Instance?.EventSynchronizer?.GetEventForPlayer(player);
+            if (evt == null)
                 return null;
-
-            string? name = null;
-            if (root.TryGetProperty("call", out var callProp) && callProp.ValueKind == JsonValueKind.String)
-                name = callProp.GetString();
-            else if (root.TryGetProperty("tool", out var toolProp) && toolProp.ValueKind == JsonValueKind.String)
-                name = toolProp.GetString();
-            else if (root.TryGetProperty("action", out var actionProp) && actionProp.ValueKind == JsonValueKind.String)
-                name = actionProp.GetString();
-
-            if (string.IsNullOrWhiteSpace(name))
+            var autoOption = ThingsCompatibility.GetAutomaticEventOption(evt, SoloRunController.IsActive);
+            if (autoOption < 0 || autoOption >= evt.CurrentOptions.Count)
                 return null;
-
-            var args = new JsonObject();
-            if (root.TryGetProperty("args", out var argsProp))
+            var title = PromptTextHelper.ResolveLocString(evt.CurrentOptions[autoOption].Title, "");
+            if (string.IsNullOrWhiteSpace(title))
+                return null;
+            foreach (var option in options)
             {
-                if (argsProp.ValueKind == JsonValueKind.Object)
-                    args = JsonNode.Parse(argsProp.GetRawText()) as JsonObject ?? new JsonObject();
+                if (string.Equals(option.Label, title, StringComparison.OrdinalIgnoreCase))
+                    return option.Index;
             }
-            else if (root.TryGetProperty("arguments", out var argumentsProp)
-                     && argumentsProp.ValueKind == JsonValueKind.Object)
-            {
-                args = JsonNode.Parse(argumentsProp.GetRawText()) as JsonObject ?? new JsonObject();
-            }
-
-            return new AgentCall(name!.Trim(), args);
         }
-        catch (Exception ex)
-        {
-            MainFile.Logger.Warn($"[Takeover] 解析动作 JSON 失败: {ex.Message}");
-            return null;
-        }
+        catch { }
+        return null;
     }
 
     // ---- 被挂起的选牌/决策（kind=hand_select 等）-------------------------------------------

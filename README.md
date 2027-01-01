@@ -42,7 +42,7 @@
 
 ### 多人托管（本地玩家自动接管）
 
-- 每 250ms 轮询一次局面快照（`controlled.kind=local`），把状态 JSON 交给当前激活的内置后端，要求它只回一个 `{"call": "...", "args": {...}}`；
+- 每 250ms 轮询一次局面快照（`controlled.kind=local`），按阶段调用与单人相同的 `DecisionService` 决策（战斗提示词、上下文、只读工具、记忆与兜底完全一致），再把结果翻译成 `AgentActions` 动作执行；
 - 允许的工具只有本地玩家操作类：`sts2_play_card / sts2_play_cards / sts2_use_potion / sts2_end_turn / sts2_choose / sts2_select_cards / sts2_proceed / sts2_decide`（不允许开局、放弃、退出类操作）；
 - **超时**：战斗单次请求 30s（`DecisionTimeoutMs`），非战斗 45s（`NonCombatDecisionTimeoutMs`），可在设置中调整；
 - **规则兜底**（模型超时 / 报错 / 动作不可执行时）：战斗不再乱打，走确定性规则规划器 `CombatRulePlanner`，按与提示词一致的优先级出牌——先看来袭伤害/格挡缺口，能斩杀攻击者先斩杀，其次用格挡/虚弱补足缺口，再出能量/抽牌/易伤/能力等铺垫牌和攻击牌（单体优先打来袭伤害最高的敌人），格挡足够时不白堆格挡；单人兜底会一次规划整回合并在致死时尝试防御/治疗药水，多人兜底每轮快照给下一步动作。选牌界面从选 1 张起递增尝试直到符合数量要求；其余阶段选第一个选项，没有选项就继续/跳过。同一个快照 token 只执行一次动作，动作失败退避 3 秒重试，不会卡住队友；

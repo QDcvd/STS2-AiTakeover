@@ -24,10 +24,19 @@
    relic_select / rune_select / target_select / rest / shop / event / bundle_select /
    crystal_sphere / treasure / treasure_relic / room_proceed / ai_decision`。
    菜单、暂停、结算一律不碰。
-3. 把快照 JSON 交给当前激活的内置后端（设置 → AI 引擎，例如 local-qwen4），要求它只回一个
-   `{"call": "...", "args": {...}}`；允许的工具只有本地玩家操作类：
-   `sts2_play_card / sts2_play_cards / sts2_use_potion / sts2_end_turn / sts2_choose /
-   sts2_select_cards / sts2_proceed / sts2_decide`（绝不允许开局、放弃、退出类工具）。
+3. **决策层与单人完全统一走 `DecisionService`**（同一套提示词、`ContextBuilder` 上下文、
+   只读工具 / 截图工具、`ConversationContext` 记忆、超时与重试语义）：
+   - `combat` → `DecideCombatAsync`（返回整回合计划，逐条翻译成 `sts2_play_card` /
+     `sts2_use_potion` / `sts2_end_turn` 后按序经 `AgentActions` 执行）；
+   - `map` → `DecideMapNavigationAsync`；`card_reward` → `DecideCardRewardAsync`；
+     `card_select` / `card_choice` → `DecideCardSelectionAsync`（战斗内与升级屏幕同单人走
+     `PickCardsByHeuristic` 启发式，休息站 SMITH 的 LLM 选牌索引会延续到升级屏幕）；
+     `relic_select` / `treasure_relic` → `DecideTreasureRelicAsync`；`rune_select` →
+     `DecideHextechRuneAsync`；`rest` → `DecideRestSiteAsync`；`shop` → `DecideShopAsync`；
+     `event` → `DecideEventAsync`（单选项 / 自动选项不调模型）；
+   - 单人本来就不经 LLM 的阶段保持同样确定性：`rewards` 依次领取已启用奖励，
+     `treasure` / `room_proceed` 直接 `sts2_proceed`，其他未覆盖阶段走规则兜底；
+   - 决策同时写入 `session.log`（`AILogger`）。
 4. 动作经 `AgentActions` 执行：出牌走卡牌自己的 `TryManualPlay`，结束回合走同步动作请求，
    选路走 `OnMapPointSelectedLocally`，所以多人局里这些动作会像真人点击一样广播、由游戏自己同步。
 5. 模型失败（超时 / 报错 / 返回不可执行的动作）时走规则兜底：
@@ -35,7 +44,7 @@
    - `card_select`：从选 1 张开始依次加张，直到数量落入游戏要求的区间；
    - 其余阶段：选 `options[0]`，没有选项就 `sts2_proceed`。
 6. 同一个快照 `token` 只执行一次动作；局面变化（token 变）才再次决策。动作失败不记 token，
-   退避 3 秒后对同一局面重试。
+   退避 3 秒后对同一局面重试；战斗计划部分执行失败时短退避（1.5 秒）按新局面重新决策。
 
 ### 地图阶段：先等队友，再跟票
 

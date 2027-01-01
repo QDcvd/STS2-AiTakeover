@@ -40,7 +40,7 @@ Logs live in `%AppData%\SlayTheSpire2\logs\`.
 
 ### Multiplayer takeover
 
-- Polls a state snapshot every 250ms (`controlled.kind=local`), sends the JSON to the active backend and expects exactly one `{"call": "...", "args": {...}}`;
+- Polls a state snapshot every 250ms (`controlled.kind=local`), routes each phase through the same `DecisionService` decisions as singleplayer (identical combat prompt, context, read tools, memory and fallback), then executes the result through `AgentActions`;
 - Allowed tools are local-player actions only: `sts2_play_card / sts2_play_cards / sts2_use_potion / sts2_end_turn / sts2_choose / sts2_select_cards / sts2_proceed / sts2_decide`;
 - **Timeouts**: 30s per combat request (`DecisionTimeoutMs`), 45s out of combat (`NonCombatDecisionTimeoutMs`), both configurable;
 - **Rule fallback** when the model times out / errors / returns an unusable action: combat uses the deterministic `CombatRulePlanner`, following the same priorities as the prompt — read the incoming-damage / block gap, take lethal kills on attackers first, cover the gap with block or Weak, then play setup (energy / draw / Vulnerable / powers) and attacks (single-target picks the highest incoming-damage enemy), and never stack block once the gap is covered. Solo fallback plans the whole turn and tries a defensive/healing potion when the hit is lethal; multiplayer fallback returns the next best action per snapshot. Card-selection screens are tried with 1, 2, 3... picks until the game's range fits; other phases pick the first option or proceed. Each snapshot token is acted on once; a failed action backs off 3s and retries, so teammates are never stuck;
