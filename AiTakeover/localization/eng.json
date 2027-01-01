@@ -90,7 +90,7 @@
   "settings.section.solo": "AI Takeover",
   "settings.section.solo.desc": "AI takeover: switch, character, ascension, start and pause.",
   "settings.solo.enabled": "AI takeover",
-  "settings.solo.enabled.desc": "When enabled, the AI drives your own seat in singleplayer and multiplayer runs (cards, potions, end turn, map, rewards, events, shop, rest, card picks). No extra seat is added; turning it off releases control at once.",
+  "settings.solo.enabled.desc": "When enabled, the AI drives your own seat in singleplayer and multiplayer runs (cards, potions, end turn, map, rewards, events, shop, rest, card picks). No extra seat is added; turning it off releases control at once. Press F1 in game to toggle this switch.",
   "settings.solo.character": "AI character",
   "settings.solo.character.desc": "Character used by “Start AI Climb”.",
   "settings.solo.ascension": "Ascension level",

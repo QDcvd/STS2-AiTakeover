@@ -298,7 +298,7 @@ public static class AiSettingsPage
                     .WithEntryVisibleWhen("screenshot_model_hint", () => AiSettingsStore.Current.EnableScreenshotTool);
     private static void ConfigureSolo(ModSettingsSectionBuilder section) => section
                 .AddToggle("ai_takeover", S("settings.solo.enabled", "AI takeover"), EnableAiTakeover,
-                    description: S("settings.solo.enabled.desc", "When enabled, the AI drives your own seat: singleplayer runs and multiplayer runs alike (cards, potions, end turn, map, rewards, events, shop, rest, card picks). No extra seat is added; turning it off releases control at once. Pause or interrupt it from the chat panel."))
+                    description: S("settings.solo.enabled.desc", "When enabled, the AI drives your own seat: singleplayer runs and multiplayer runs alike (cards, potions, end turn, map, rewards, events, shop, rest, card picks). No extra seat is added; turning it off releases control at once. Press F1 in game to toggle this switch."))
                 .AddDynamicChoice("solo_character", S("settings.solo.character", "AI character"), SoloCharacter,
                     BuildSoloCharacterOptions,
                     description: S("settings.solo.character.desc", "Character used by “Start AI Climb”; in-combat behavior is decided by the personality and LLM."),

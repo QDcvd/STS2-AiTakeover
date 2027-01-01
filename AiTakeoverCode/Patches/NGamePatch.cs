@@ -50,5 +50,15 @@ public static class NGamePatch
         {
             MainFile.Logger.Warn($"创建外部 Agent 桥接失败: {ex.Message}");
         }
+
+        // Global hotkey: F1 toggles the AI takeover switch.
+        try
+        {
+            TakeoverHotkeyNode.EnsureAttached(__instance);
+        }
+        catch (Exception ex)
+        {
+            MainFile.Logger.Warn($"创建快捷键节点失败: {ex.Message}");
+        }
     }
 }

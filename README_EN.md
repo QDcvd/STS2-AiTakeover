@@ -33,7 +33,7 @@ Logs live in `%AppData%\SlayTheSpire2\logs\`.
 ## Quick start
 
 1. **Configure the backend**: Settings → AI Engine → choose `OpenAI` (any OpenAI-compatible endpoint, e.g. `http://127.0.0.1:8080/v1`), fill in model ID, base URL and API key (any non-empty value for local servers), then run the connection test;
-2. **Turn it on**: Settings → **AI Takeover** → enable "AI takeover";
+2. **Turn it on**: Settings → **AI Takeover** → enable "AI takeover" (press **F1** in game to toggle it at any time);
 3. **Play**: in singleplayer the solo automation takes over the run; in multiplayer the takeover loop plays your seat.
 
 ## Behaviour
