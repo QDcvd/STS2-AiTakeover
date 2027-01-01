@@ -571,6 +571,7 @@ internal static class AgentSnapshotBuilder
                 ["star_cost"] = Math.Max(0, card.GetStarCostWithModifiers()),
                 ["type"] = card.Type.ToString(),
                 ["upgraded"] = card.IsUpgraded,
+                ["target_type"] = card.TargetType.ToString(),
                 ["playable"] = playable,
                 ["needs_target"] = card.TargetType is TargetType.AnyEnemy or TargetType.AnyPlayer
                     or TargetType.AnyAlly or TargetType.Osty,

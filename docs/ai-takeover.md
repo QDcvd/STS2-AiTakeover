@@ -31,7 +31,7 @@
 4. 动作经 `AgentActions` 执行：出牌走卡牌自己的 `TryManualPlay`，结束回合走同步动作请求，
    选路走 `OnMapPointSelectedLocally`，所以多人局里这些动作会像真人点击一样广播、由游戏自己同步。
 5. 模型失败（超时 / 报错 / 返回不可执行的动作）时走规则兜底：
-   - `combat`：第一张 `playable` 的牌（需要目标时打第一个存活敌人），否则 `sts2_end_turn`；
+   - `combat`：走 `CombatRulePlanner` 规则规划（读 `combat.threat` 的来袭伤害/格挡缺口 → 斩杀 → 格挡/虚弱补缺口 → 铺垫 → 攻击，优先打来袭伤害最高的敌人），返回规划出的下一步动作，没有可做的动作时 `sts2_end_turn`；
    - `card_select`：从选 1 张开始依次加张，直到数量落入游戏要求的区间；
    - 其余阶段：选 `options[0]`，没有选项就 `sts2_proceed`。
 6. 同一个快照 `token` 只执行一次动作；局面变化（token 变）才再次决策。动作失败不记 token，

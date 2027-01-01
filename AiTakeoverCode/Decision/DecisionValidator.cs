@@ -159,6 +159,10 @@ public class DecisionValidator
         });
     }
 
+    /// <summary>
+    /// 模型超时/报错时的确定性兜底：走 <see cref="CombatRulePlanner"/>，按战斗提示词的同一套优先级
+    /// （斩杀 → 格挡/虚弱补足缺口 → 铺垫 → 攻击 → 剩余牌）规划整回合的出牌序列。
+    /// </summary>
     public List<DecisionAction> ApplyFallback(Player aiPlayer)
     {
         var combat = aiPlayer.PlayerCombatState;
@@ -171,126 +175,81 @@ public class DecisionValidator
         if (directivePotionAction != null)
             actions.Add(directivePotionAction);
 
-        int energy = combat.Energy;
-        int stars = combat.Stars;
-
-        // All playable cards (not unplayable, affordable by both energy and stars)
-        var playable = combat.Hand.Cards
-            .Where(c => !c.Keywords.Contains(CardKeyword.Unplayable)
-                     && (PromptTextHelper.ResolveEnergyCost(c)) <= energy
-                     && Math.Max(0, c.GetStarCostWithModifiers()) <= stars)
-            .ToList();
-
-        if (playable.Count == 0)
+        if (state == null)
         {
             actions.Add(new DecisionAction { Type = "end_turn" });
             return actions;
         }
 
-        // Check if any enemy is attacking (needs block)
-        bool enemyAttacking = state?.Enemies.Any(e =>
-            e.IsAlive && e.Monster?.NextMove?.Intents.Any(i =>
-                i.IntentType == IntentType.Attack) == true) ?? false;
+        var input = CombatRulePlanner.FromLive(aiPlayer, state, combat);
 
-        var preferredTargetName = directiveManager.GetPreferredFocusTarget();
-
-        // Priority: Attacks first (especially against low-HP enemies)
-        var attacks = playable
-            .Where(c => c.Type == CardType.Attack)
-            .OrderByDescending(c => PromptTextHelper.ResolveEnergyCost(c))
-            .ToList();
-
-        foreach (var card in attacks)
+        // 药水：只在「本回合会死」时考虑自动喝防御/治疗类药水（正常喝药仍交给模型判断）。
+        var lethalGap = Math.Max(0, input.Incoming - input.Block);
+        if (lethalGap >= input.Hp && input.Hp > 0)
         {
-            var cost = PromptTextHelper.ResolveEnergyCost(card);
-            var starCost = Math.Max(0, card.GetStarCostWithModifiers());
-            if (cost > energy || starCost > stars) continue;
+            var potionAction = TryBuildDefensivePotionFallback(aiPlayer);
+            if (potionAction != null)
+                actions.Add(potionAction);
+        }
 
-            // Pick target: prefer the directive's focus target, else the lowest-HP alive enemy.
-            // The chosen creature is written as "#index" AND locked on the action, so the executor
-            // cannot re-resolve the name onto a same-named twin (the old code stored only the name,
-            // which is exactly how "planned the low-HP one, hit the high-HP one" happened).
-            Creature? targetEnemy = null;
-            if (state != null && card.TargetType == TargetType.AnyEnemy)
-            {
-                if (!string.IsNullOrWhiteSpace(preferredTargetName))
-                {
-                    var preferred = CombatTargetResolver.Resolve(state, aiPlayer, preferredTargetName,
-                        TargetScope.Enemy);
-                    if (!preferred.IsError)
-                        targetEnemy = preferred.Creature;
-                }
-                targetEnemy ??= state.Enemies
-                    .Where(e => e.IsAlive)
-                    .OrderBy(e => e.CurrentHp)
-                    .FirstOrDefault();
-            }
-
-            var targetIndex = CombatTargetResolver.IndexOf(state, targetEnemy);
+        var handSnapshot = combat.Hand.Cards.ToList();
+        foreach (var step in CombatRulePlanner.Plan(input))
+        {
+            if (step.CardIndex < 0 || step.CardIndex >= handSnapshot.Count)
+                continue;
+            var card = handSnapshot[step.CardIndex];
+            Creature? target = null;
+            if (step.TargetIndex >= 0 && step.TargetIndex < state.Enemies.Count)
+                target = state.Enemies[step.TargetIndex];
             actions.Add(new DecisionAction
             {
                 Type = "play_card",
                 CardName = card.Title ?? card.Id.Entry,
-                Target = targetIndex >= 0 ? $"#{targetIndex}" : "",
-                ResolvedTarget = targetEnemy
+                Target = step.TargetIndex >= 0 ? $"#{step.TargetIndex}" : "",
+                ResolvedTarget = card.TargetType == TargetType.AnyEnemy ? target : null
             });
-            energy -= cost;
-            stars -= starCost;
-        }
-
-        // If enemies are attacking, play skills (defense)
-        if (enemyAttacking && energy > 0)
-        {
-            var skills = playable
-                .Where(c => c.Type == CardType.Skill)
-                .OrderByDescending(c => PromptTextHelper.ResolveEnergyCost(c))
-                .ToList();
-
-            foreach (var card in skills)
-            {
-                var cost = PromptTextHelper.ResolveEnergyCost(card);
-                var starCost = Math.Max(0, card.GetStarCostWithModifiers());
-                if (cost > energy || starCost > stars) continue;
-                if (card.Keywords.Contains(CardKeyword.Unplayable)) continue;
-
-                actions.Add(new DecisionAction
-                {
-                    Type = "play_card",
-                    CardName = card.Title ?? card.Id.Entry,
-                    Target = ""
-                });
-                energy -= cost;
-                stars -= starCost;
-            }
-        }
-
-        // Play any remaining powers
-        if (energy > 0)
-        {
-            var powers = playable
-                .Where(c => c.Type == CardType.Power)
-                .OrderByDescending(c => PromptTextHelper.ResolveEnergyCost(c))
-                .ToList();
-
-            foreach (var card in powers)
-            {
-                var cost = PromptTextHelper.ResolveEnergyCost(card);
-                var starCost = Math.Max(0, card.GetStarCostWithModifiers());
-                if (cost > energy || starCost > stars) continue;
-
-                actions.Add(new DecisionAction
-                {
-                    Type = "play_card",
-                    CardName = card.Title ?? card.Id.Entry,
-                    Target = ""
-                });
-                energy -= cost;
-                stars -= starCost;
-            }
         }
 
         actions.Add(new DecisionAction { Type = "end_turn" });
         return actions;
+    }
+
+    /// <summary>致死时兜底：挑一瓶能手动使用、非敌方目标、描述里明确是防御/治疗类的药水给自己喝。</summary>
+    private static DecisionAction? TryBuildDefensivePotionFallback(Player aiPlayer)
+    {
+        var potions = aiPlayer.Potions;
+        if (potions == null)
+            return null;
+
+        foreach (var potion in potions)
+        {
+            try
+            {
+                if (!PromptTextHelper.CanBeUsedManually(potion))
+                    continue;
+                if (potion.TargetType == TargetType.AnyEnemy)
+                    continue;
+                var desc = PromptTextHelper.ResolveLocString(potion.DynamicDescription, "");
+                var defensive = desc.Contains("格挡", StringComparison.Ordinal)
+                                || desc.Contains("Block", StringComparison.OrdinalIgnoreCase)
+                                || desc.Contains("回复", StringComparison.Ordinal)
+                                || desc.Contains("治疗", StringComparison.Ordinal)
+                                || desc.Contains("Heal", StringComparison.OrdinalIgnoreCase)
+                                || desc.Contains("无实体", StringComparison.Ordinal)
+                                || desc.Contains("Intangible", StringComparison.OrdinalIgnoreCase);
+                if (!defensive)
+                    continue;
+
+                var title = PromptTextHelper.ResolveLocString(potion.Title, potion.Id.Entry);
+                return new DecisionAction { Type = "use_potion", PotionName = title, Target = "" };
+            }
+            catch
+            {
+                // 单瓶药水读取失败不影响其它药水
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

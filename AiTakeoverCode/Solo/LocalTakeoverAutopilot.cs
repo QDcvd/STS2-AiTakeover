@@ -23,7 +23,7 @@ namespace AiTakeover.AiTakeoverCode.Solo;
 ///   proceed 走的都是本地玩家自己的 API（卡牌 TryManualPlay、同步的结束回合请求等），所以多人局里
 ///   这些动作会像真人点击一样广播给其他端，不需要额外同步代码。
 /// - 决策由内置后端（BackendManager，配置为 local-qwen4 等 OpenAI 兼容端点）给出；模型超时、
-///   报错或返回无法执行时用规则兜底（第一张能打的牌 / 结束回合 / 选第一个选项），保证不卡队友。
+///   报错或返回无法执行时用规则兜底（战斗走 CombatRulePlanner 规则规划 / 结束回合 / 选第一个选项），保证不卡队友。
 /// - 只在多人局（Host/Client）且本局没有绑定 AI 玩家时生效；dsh 外部 Agent 正在驱动时让位给 dsh。
 /// </summary>
 internal static class LocalTakeoverAutopilot
@@ -650,37 +650,22 @@ internal static class LocalTakeoverAutopilot
     private static int CountOptions(AgentSnapshot snap)
         => snap.Json["options"] is JsonArray options ? options.Count : 0;
 
+    /// <summary>
+    /// 战斗规则兜底：用 <see cref="CombatRulePlanner"/> 按战斗提示词的优先级（缺口 → 斩杀 → 格挡/虚弱 →
+    /// 铺垫 → 攻击）选出当前最优的一步动作；每轮快照都会重新评估。
+    /// </summary>
     private static AgentCall BuildCombatFallback(AgentSnapshot snap)
     {
         if (snap.Json["combat"] is JsonObject combat)
         {
-            var hand = combat["hand"] as JsonArray;
-            var enemies = combat["enemies"] as JsonArray;
-
-            if (hand != null)
+            var input = CombatRulePlanner.FromSnapshot(combat);
+            var plan = CombatRulePlanner.Plan(input);
+            if (plan.Count > 0)
             {
-                foreach (var node in hand)
-                {
-                    if (node is not JsonObject card)
-                        continue;
-                    if (card["playable"]?.GetValue<bool>() != true)
-                        continue;
-
-                    var index = card["index"]?.GetValue<int>() ?? -1;
-                    if (index < 0)
-                        continue;
-
-                    var args = new JsonObject { ["card"] = index.ToString() };
-                    if (card["needs_target"]?.GetValue<bool>() == true)
-                    {
-                        var enemyIndex = FirstAliveEnemyIndex(enemies);
-                        if (enemyIndex < 0)
-                            continue;
-                        args["target"] = "#" + enemyIndex;
-                    }
-
-                    return new AgentCall("sts2_play_card", args);
-                }
+                var args = new JsonObject { ["card"] = plan[0].CardIndex.ToString() };
+                if (plan[0].TargetIndex >= 0)
+                    args["target"] = "#" + plan[0].TargetIndex;
+                return new AgentCall("sts2_play_card", args);
             }
         }
 
