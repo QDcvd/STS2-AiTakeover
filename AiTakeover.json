@@ -1,0 +1,16 @@
+{
+  "id": "AiTakeover",
+  "name": "AI 托管",
+  "author": "一条鱼丸_",
+  "description": "用内置 LLM 接管玩家本人座位的 AI 托管模组（单人 / 多人通用；出牌、选路、奖励、事件、商店、篝火、选牌）；多人局不新增额外座位。",
+  "version": "v2.5.1",
+  "min_game_version": "0.111.1",
+  "has_pck": true,
+  "has_dll": true,
+  "affects_gameplay": false,
+  "dependencies": [
+    {
+      "id": "STS2-RitsuLib"
+    }
+  ]
+}
