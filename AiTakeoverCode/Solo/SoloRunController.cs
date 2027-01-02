@@ -26,6 +26,7 @@ using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.Saves;
 using MegaCrit.Sts2.Core.Unlocks;
 using AiTakeover.AiTakeoverCode.Compat;
+using AiTakeover.AiTakeoverCode.Decision;
 using AiTakeover.AiTakeoverCode.Patches;
 using AiTakeover.AiTakeoverCode.Settings;
 using AiTakeover.AiTakeoverCode.Localization;
@@ -46,6 +47,9 @@ public static class SoloRunController
     private static Rng _fallbackRng = new((uint)DateTime.UtcNow.Ticks);
     private static string _lastBlockReason = "";
     private static int _lastShopHandledFloor = -1;
+    private static string _stallRoomKey = "";
+    private static long _stallSinceTicks;
+    private static int _stallVisionAttempts;
 
     /// <summary>Settings toggle. 单人爬塔模式开关。</summary>
     public static bool IsModeEnabled => AiSettingsStore.Current.EnableAiTakeover;
@@ -101,6 +105,9 @@ public static class SoloRunController
         if (IsActive)
             Release(manager);
         _lastShopHandledFloor = -1;
+        _stallRoomKey = "";
+        _stallSinceTicks = 0;
+        _stallVisionAttempts = 0;
 
         if (!TryBind(manager))
             RequestBindRetry("RunStarted");
@@ -458,7 +465,8 @@ public static class SoloRunController
                 if (AiFlowControl.IsPaused)
                     continue;
 
-                TryClickProceed();
+                var recognizedUi = TryClickProceed();
+                await CheckRoomStallAsync(recognizedUi, ct);
             }
         }
         catch (OperationCanceledException) { }
@@ -468,15 +476,15 @@ public static class SoloRunController
         }
     }
 
-    private static void TryClickProceed()
+    private static bool TryClickProceed()
     {
         var state = RunManager.Instance?.DebugOnlyGetState();
         var room = state?.CurrentRoom;
         if (room == null)
-            return;
+            return true;
 
         if (room.RoomType is not (RoomType.RestSite or RoomType.Event or RoomType.Shop or RoomType.Treasure))
-            return;
+            return true;
 
         // The map is open, which means this room is already finished. Its proceed button stays
         // visible and enabled underneath the map, and every click re-invokes NMapScreen.Open() —
@@ -487,21 +495,21 @@ public static class SoloRunController
         if (NMapScreen.Instance is { IsOpen: true })
         {
             SoloMapNavigator.OnMapOpened();
-            return;
+            return true;
         }
 
         // Never touch overlay screens (card selections etc.) from here.
         if (NOverlayStack.Instance is { ScreenCount: > 0 })
-            return;
+            return true;
 
         var runNode = NRun.Instance;
         if (runNode == null || !GodotObject.IsInstanceValid(runNode))
-            return;
+            return true;
 
         // A treasure room only enables its proceed button once the chest has been opened and the
         // relic taken; nothing else clicks the chest, so the AI would stall here forever.
         if (room.RoomType == RoomType.Treasure && TryOpenTreasureChest(runNode))
-            return;
+            return true;
 
         // Event rooms end with a special "proceed" option button instead of NProceedButton.
         if (room.RoomType == RoomType.Event)
@@ -516,27 +524,89 @@ public static class SoloRunController
             {
                 _ = UiHelper.Click(proceedOption);
                 MainFile.Logger.Info("[Solo] clicked event proceed option");
+                return true;
             }
-            return;
+            // 标准事件选项按钮存在时属于正常等待模型/页面状态，不算卡死。
+            return UiHelper.FindAll<NEventOptionButton>(runNode)
+                .Any(b => GodotObject.IsInstanceValid(b) && b.IsVisibleInTree());
         }
 
         // 商店购物决策进行中（模型在选买什么/删哪张牌）：不要点继续离开商店。
         if (room.RoomType == RoomType.Shop && SoloRoomAutomation.ShopInProgress)
-            return;
+            return true;
 
         // An enabled option button means the AI still has a decision to make.
         if (UiHelper.FindAll<NEventOptionButton>(runNode).Any(b => b.IsVisibleInTree() && b.IsEnabled))
-            return;
+            return true;
         if (UiHelper.FindAll<NRestSiteButton>(runNode).Any(b => b.IsVisibleInTree() && b.IsEnabled))
-            return;
+            return true;
 
         var proceed = UiHelper.FindAll<NProceedButton>(runNode)
             .FirstOrDefault(b => b.IsVisibleInTree() && b.IsEnabled);
         if (proceed == null)
-            return;
+            return false;
 
         _ = UiHelper.Click(proceed);
         MainFile.Logger.Info($"[Solo] clicked proceed ({room.RoomType})");
+        return true;
+    }
+
+    /// <summary>
+    /// 房间级卡死检测：非战斗房间既没有已识别按钮/继续按钮、也没有 overlay 时（模组自定义事件 UI 等），
+    /// 等待 8 秒后调用视觉兜底（截图→模型选按钮/坐标→点击），每个房间最多尝试 3 次。
+    /// </summary>
+    private static async Task CheckRoomStallAsync(bool recognizedUi, CancellationToken ct)
+    {
+        try
+        {
+            if (!IsActive || AiFlowControl.IsPaused)
+                return;
+            var state = RunManager.Instance?.DebugOnlyGetState();
+            var room = state?.CurrentRoom;
+            if (state == null || room == null)
+                return;
+            if (room.RoomType is RoomType.Monster or RoomType.Elite or RoomType.Boss)
+            {
+                _stallRoomKey = "";
+                return;
+            }
+            if (recognizedUi || NMapScreen.Instance is { IsOpen: true } || NOverlayStack.Instance is { ScreenCount: > 0 }
+                || SoloRoomAutomation.ShopInProgress)
+            {
+                _stallRoomKey = "";
+                _stallVisionAttempts = 0;
+                return;
+            }
+
+            var key = $"{state.TotalFloor}:{room.RoomType}";
+            var now = System.Environment.TickCount64;
+            if (_stallRoomKey != key)
+            {
+                _stallRoomKey = key;
+                _stallSinceTicks = now;
+                _stallVisionAttempts = 0;
+                return;
+            }
+            if (now - _stallSinceTicks < 8000)
+                return;
+            if (_stallVisionAttempts >= 3)
+            {
+                MainFile.Logger.Warn($"[Solo] 房间 {key} 连续 3 次视觉兜底失败，暂停 AI 等待人工处理");
+                AiFlowControl.SetManualPaused(true);
+                _stallRoomKey = "";
+                return;
+            }
+
+            _stallVisionAttempts++;
+            _stallSinceTicks = now;
+            MainFile.Logger.Info($"[Solo] 房间 {key} 无已识别控件超过 8 秒，尝试视觉兜底（第{_stallVisionAttempts}次）");
+            await VisionClickFallback.TryHandleAsync($"第{state.TotalFloor}层 {room.RoomType} 房间停住，没有识别到标准选项/继续按钮", ct);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            MainFile.Logger.Warn($"[Solo] room stall watchdog failed: {ex.Message}");
+        }
     }
 
     /// <summary>
@@ -568,6 +638,7 @@ public static class SoloRunController
     {
         object? watched = null;
         var watchedSince = DateTime.UtcNow;
+        var visionAttempts = 0;
 
         try
         {
@@ -598,6 +669,7 @@ public static class SoloRunController
                 {
                     watched = overlay;
                     watchedSince = DateTime.UtcNow;
+                    visionAttempts = 0;
                     continue;
                 }
 
@@ -610,7 +682,19 @@ public static class SoloRunController
                     continue;
                 }
 
-                MainFile.Logger.Warn($"[Solo] unhandled screen {overlay.GetType().Name}, pausing AI");
+                var screenName = overlay.GetType().Name;
+                if (IsVisionFallbackCandidate(screenName) && visionAttempts < 3)
+                {
+                    visionAttempts++;
+                    MainFile.Logger.Info($"[Solo] unhandled screen {screenName}，尝试视觉兜底（第{visionAttempts}次）");
+                    if (await VisionClickFallback.TryHandleAsync($"未处理界面 {screenName}", ct))
+                    {
+                        watchedSince = DateTime.UtcNow;
+                        continue;
+                    }
+                }
+
+                MainFile.Logger.Warn($"[Solo] unhandled screen {screenName}, pausing AI");
                 AiFlowControl.SetManualPaused(true);
                 watched = null;
             }
@@ -620,6 +704,17 @@ public static class SoloRunController
         {
             MainFile.Logger.Warn($"[Solo] overlay watchdog failed: {ex.Message}");
         }
+    }
+
+    /// <summary>终局/主菜单/暂停菜单等界面不应该交给视觉兜底乱点。</summary>
+    private static bool IsVisionFallbackCandidate(string screenName)
+    {
+        if (string.IsNullOrWhiteSpace(screenName))
+            return false;
+        var lower = screenName.ToLowerInvariant();
+        return !(lower.Contains("gameover") || lower.Contains("pause") || lower.Contains("mainmenu")
+                 || lower.Contains("modding") || lower.Contains("settings") || lower.Contains("lobby")
+                 || lower.Contains("characterselect") || lower.Contains("profile"));
     }
 
     private static async Task<bool> TryRunFallbackHandlerAsync(object overlay, CancellationToken ct)
