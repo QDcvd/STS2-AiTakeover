@@ -23,7 +23,7 @@ namespace AiTakeover.AiTakeoverCode;
 
 public class AiTakeoverManager
 {
-    private const int MaxCombatDecisionPassesPerTurn = 3;
+    private const int MaxCombatDecisionPassesPerTurn = 5;
 
     private static readonly Lazy<AiTakeoverManager> _instance = new(() => new());
     public static AiTakeoverManager Instance => _instance.Value;
@@ -445,6 +445,18 @@ public class AiTakeoverManager
                 {
                     pausedHold = true;
                     AiLog.Log("COMBAT", "玩家打断：暂停出牌，保留本回合");
+                    break;
+                }
+
+                // 药水/抽牌改变了手牌：旧计划剩余动作作废，用最新手牌重新发起一次决策。
+                if (CombatExecutor.NeedsReplan)
+                {
+                    if (decisionPass < maxDecisionPasses)
+                    {
+                        AiLog.Log("COMBAT", $"药水/抽牌后重新评估手牌，发起第{decisionPass + 1}次战斗决策");
+                        continue;
+                    }
+                    AiLog.Log("COMBAT", $"药水/抽牌后达到单回合最多 {maxDecisionPasses} 次战斗决策上限");
                     break;
                 }
 

@@ -35,12 +35,16 @@ public class CombatDecisionExecutor
     /// </summary>
     public bool PausedMidTurn { get; private set; }
 
+    /// <summary>药水或抽牌改变了手牌：调用方应重新发起一次战斗决策，而不是继续执行旧计划。</summary>
+    public bool NeedsReplan { get; private set; }
+
     private static bool SoloPaused =>
         AiTakeoverManager.Instance.IsTakeoverControlled && AiFlowControl.IsPaused;
 
     public async Task<int> Execute(List<DecisionAction> actions, List<DecisionAction> deferredActions, Player aiPlayer, CancellationToken ct = default, bool endTurn = true)
     {
         PausedMidTurn = false;
+        NeedsReplan = false;
         var state = CombatManager.Instance.DebugOnlyGetState();
         var combat = aiPlayer.PlayerCombatState;
         if (state == null || combat == null) return 0;
@@ -57,17 +61,30 @@ public class CombatDecisionExecutor
             var potionActions = actions
                 .Where(a => a.Type == "use_potion" && !string.IsNullOrWhiteSpace(a.PotionName))
                 .ToList();
+            var usedAnyPotion = false;
             foreach (var potionAction in potionActions)
             {
                 if (SoloPaused) { PausedMidTurn = true; break; }
                 if (CombatManager.Instance.IsOverOrEnding) break;
                 if (await UseOnePotion(aiPlayer, state, potionAction, ct))
+                {
+                    usedAnyPotion = true;
                     AiTakeoverManager.Instance.DirectiveManager.RegisterExecutedAction(aiPlayer, potionAction);
+                }
             }
 
             if (PausedMidTurn)
             {
                 _log.Log("COMBAT", "玩家打断：停止出牌（保留当前回合）");
+                return cardsPlayed;
+            }
+
+            // 药水会改变手牌/血量/敌人状态（抽牌药水尤其明显）：旧计划里的后续出牌已经过时，
+            // 跳过本次计划的出牌，让主循环按新状态重新决策。
+            if (usedAnyPotion && !CombatManager.Instance.IsOverOrEnding)
+            {
+                NeedsReplan = true;
+                _log.Log("COMBAT", "药水已结算，按新状态重新发起战斗决策");
                 return cardsPlayed;
             }
 
@@ -93,7 +110,7 @@ public class CombatDecisionExecutor
             }
 
             cardsPlayed += await PlayPlannedActions(aiPlayer, setupActions, "第1阶段出牌", deferredPhase: false, ct);
-            if (PausedMidTurn) return cardsPlayed;
+            if (PausedMidTurn || NeedsReplan) return cardsPlayed;
 
             var coordinatedAttackQueue = new List<DecisionAction>();
             coordinatedAttackQueue.AddRange(deferredActions);
@@ -106,7 +123,7 @@ public class CombatDecisionExecutor
 
                 await WaitForCoordinationWindow(aiPlayer, coordinatedAttackQueue, deferredActions.Count > 0, ct);
                 cardsPlayed += await PlayPlannedActions(aiPlayer, coordinatedAttackQueue, "第2阶段出牌", deferredPhase: true, ct);
-                if (PausedMidTurn) return cardsPlayed;
+                if (PausedMidTurn || NeedsReplan) return cardsPlayed;
             }
 
             // Phase 3: Play any remaining playable cards.
@@ -250,6 +267,12 @@ public class CombatDecisionExecutor
             {
                 AiTakeoverManager.Instance.DirectiveManager.RegisterExecutedAction(aiPlayer, action);
                 played++;
+                if (DrawsOrCreatesCards(card) && !CombatManager.Instance.IsOverOrEnding)
+                {
+                    NeedsReplan = true;
+                    _log.Log("COMBAT", $"打出的 [{card.Title ?? card.Id.Entry}] 改变了手牌，按新状态重新发起战斗决策");
+                    break;
+                }
             }
             _log.Log("AI_ACTION", $"{phaseLabel}: [{card.Title ?? card.Id.Entry}]");
         }
@@ -482,6 +505,24 @@ public class CombatDecisionExecutor
             _log.LogError("AI_ACTION", $"药水使用失败 [{PromptTextHelper.ResolveLocString(potion.Title, action.PotionName)}]: {ex.Message}");
             return false;
         }
+    }
+
+    /// <summary>出牌后可能抽牌/生成手牌：打出后需要重新看手牌再决策。</summary>
+    private static bool DrawsOrCreatesCards(CardModel card)
+    {
+        try
+        {
+            var desc = PromptTextHelper.ResolveCardDescription(card, PileType.Hand, "");
+            if (string.IsNullOrWhiteSpace(desc))
+                return false;
+            if ((desc.Contains("抽", StringComparison.Ordinal) && desc.Contains("牌", StringComparison.Ordinal))
+                || (desc.Contains("手牌", StringComparison.Ordinal) && (desc.Contains("加入", StringComparison.Ordinal) || desc.Contains("添加", StringComparison.Ordinal) || desc.Contains("获得", StringComparison.Ordinal)))
+                || (desc.Contains("Draw", StringComparison.OrdinalIgnoreCase) && desc.Contains("card", StringComparison.OrdinalIgnoreCase))
+                || (desc.Contains("Add", StringComparison.OrdinalIgnoreCase) && desc.Contains("Hand", StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+        catch { }
+        return false;
     }
 
     private async Task<int> PlayRemainingCards(Player aiPlayer, CombatState state, PlayerCombatState combat, int alreadyPlayed, CancellationToken ct)
