@@ -11,6 +11,7 @@
 - 关闭立即释放控制权（看门狗每秒检查一次，1 秒内停止）。
 - 单人局固定使用 `SoloRunController`，多人局固定使用自动接管循环；两者都要求
   `AiTakeoverManager.ControlledPlayer == null` 或已绑定到本地玩家。
+- 单人进入商店房间时由 `SoloRunController.OnRoomEntered` 触发 `SoloRoomAutomation.HandleShop`，把可购买商品带给模型决策（`DecideShopAsync`）；购物期间禁用“继续”按钮，避免未决策就被带离商店。
 - 设置页「暂停 / 继续 AI」按钮（`AiFlowControl`）在两种模式下都可用，用于人工临时收回控制权。
 - 全局快捷键（`TakeoverHotkeyNode`，默认 `F1`，设置页「切换快捷键」可改为 `F2` / `H` / `Ctrl+F1` 等，留空禁用）直接切换 `EnableAiTakeover` 并保存。
 

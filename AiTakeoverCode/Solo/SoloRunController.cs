@@ -45,6 +45,7 @@ public static class SoloRunController
     private static bool _runEventHookInstalled;
     private static Rng _fallbackRng = new((uint)DateTime.UtcNow.Ticks);
     private static string _lastBlockReason = "";
+    private static int _lastShopHandledFloor = -1;
 
     /// <summary>Settings toggle. 单人爬塔模式开关。</summary>
     public static bool IsModeEnabled => AiSettingsStore.Current.EnableAiTakeover;
@@ -99,6 +100,7 @@ public static class SoloRunController
         // A fresh run may reuse the manager with a stale Player reference from the last run.
         if (IsActive)
             Release(manager);
+        _lastShopHandledFloor = -1;
 
         if (!TryBind(manager))
             RequestBindRetry("RunStarted");
@@ -111,6 +113,30 @@ public static class SoloRunController
             return;
 
         TryBind(manager);
+
+        // 进入商店房间：由模型决定买什么（之前没有任何地方调用 HandleShop，导致单人托管进商店直接离开）。
+        try
+        {
+            if (!IsActive)
+                return;
+            var state = RunManager.Instance?.DebugOnlyGetState();
+            if (state?.CurrentRoom?.RoomType != RoomType.Shop)
+                return;
+            var floor = state.TotalFloor;
+            if (floor == _lastShopHandledFloor)
+                return;
+            var aiPlayer = manager.ControlledPlayer;
+            if (aiPlayer == null)
+                return;
+            _lastShopHandledFloor = floor;
+            MainFile.Logger.Info($"[Solo] 进入商店（第{floor}层），开始购物决策");
+            manager.AiLog.Log("SHOP", $"进入商店（第{floor}层），等待模型购物决策");
+            SoloRoomAutomation.HandleShop(manager, aiPlayer);
+        }
+        catch (Exception ex)
+        {
+            MainFile.Logger.Warn($"[Solo] shop enter hook failed: {ex.Message}");
+        }
     }
 
     /// <summary>
@@ -493,6 +519,10 @@ public static class SoloRunController
             }
             return;
         }
+
+        // 商店购物决策进行中（模型在选买什么/删哪张牌）：不要点继续离开商店。
+        if (room.RoomType == RoomType.Shop && SoloRoomAutomation.ShopInProgress)
+            return;
 
         // An enabled option button means the AI still has a decision to make.
         if (UiHelper.FindAll<NEventOptionButton>(runNode).Any(b => b.IsVisibleInTree() && b.IsEnabled))

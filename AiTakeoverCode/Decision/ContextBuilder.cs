@@ -1560,9 +1560,13 @@ public class ContextBuilder
         sb.AppendLine();
         for (int i = 0; i < entries.Count; i++)
         {
-            sb.AppendLine($"{i}. {entries[i].DisplayText}");
+            var line = $"{i}. {entries[i].DisplayText}";
+            var guide = CardGuideService.DescribeCard(entries[i].Card);
+            if (!string.IsNullOrWhiteSpace(guide))
+                line += $" || 攻略: {guide}";
+            sb.AppendLine(line);
         }
-        sb.AppendLine("（返回空 choices 数组表示离开商店）");
+        sb.AppendLine("（请逐个决定买哪些：只买能补强当前构筑/引擎或性价比高的；返回空 choices 数组表示什么都不买直接离开）");
 
         var cardKnowledge = _query.FormatCardKnowledge(entries.Where(e => e.Card != null).Select(e => e.Card!), maxCount: 8);
         if (!string.IsNullOrWhiteSpace(cardKnowledge))

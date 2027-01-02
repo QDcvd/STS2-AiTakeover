@@ -213,8 +213,14 @@ public static class SoloRoomAutomation
 
     // ---- Shop -----------------------------------------------------------------------
 
+    /// <summary>购物流程进行中：期间 SoloRunController 不得点击"继续"按钮离开商店。</summary>
+    public static bool ShopInProgress { get; private set; }
+
     public static void HandleShop(AiTakeoverManager manager, Player aiPlayer)
     {
+        if (ShopInProgress)
+            return;
+        ShopInProgress = true;
         _ = RunShopAsync(manager, aiPlayer);
     }
 
@@ -333,6 +339,10 @@ public static class SoloRoomAutomation
         {
             MainFile.Logger.Warn($"[Solo] shop handler failed: {ex.Message}");
             manager.AiLog.LogError("SHOP", ex.Message);
+        }
+        finally
+        {
+            ShopInProgress = false;
         }
     }
 
