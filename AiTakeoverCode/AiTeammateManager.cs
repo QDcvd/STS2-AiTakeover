@@ -202,10 +202,8 @@ public class AiTakeoverManager
         if (!aiPlayer.Creature.IsAlive || combat.Hand.Cards.Count == 0)
             return false;
 
-        // The built-in executor only asks again when there is energy left.
-        if (combat.Energy <= 0)
-            return false;
-
+        // 0 费/被减成 0 费的牌在能量为 0 时也能打：不能再提前按 Energy<=0 判死，
+        // 最终由 HasEnoughResourcesFor 判断手牌里是否真的有可打出的牌。
         var state = CombatManager.Instance.DebugOnlyGetState();
         if (CombatManager.Instance.IsOverOrEnding || state?.CurrentSide != CombatSide.Player)
             return false;

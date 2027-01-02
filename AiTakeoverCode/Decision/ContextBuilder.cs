@@ -1722,6 +1722,9 @@ public class ContextBuilder
         for (int i = 0; i < optionDescs.Count; i++)
             sb.AppendLine($"{i}. {PromptTextHelper.CleanText(optionDescs[i])}");
 
+        sb.AppendLine();
+        sb.AppendLine("【事件评估原则】永久升级、牌组质量、核心遗物是硬资产；用已有升级/核心牌换金币或最大生命通常很亏——金币只有后续还有商店/事件可花才有价值，升级重新获取需要大量篝火/商店机会。遇到“降级全部已升级牌换金币/生命”类选项：除非升级牌很少（≤2 张）或已经没有任何后续战斗/商店，否则不要选；先数清升级牌数量和剩余楼层收益再决定。");
+
         var enrichment = _query.FormatMentionKnowledge(optionDescs, maxCount: 8);
         if (enrichment.Length > 0)
         {

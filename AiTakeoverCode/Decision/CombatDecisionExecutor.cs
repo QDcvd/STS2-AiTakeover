@@ -507,7 +507,7 @@ public class CombatDecisionExecutor
         }
     }
 
-    /// <summary>出牌后可能抽牌/生成手牌：打出后需要重新看手牌再决策。</summary>
+    /// <summary>出牌后确实抽牌/向手牌生成牌：打出后需要重新看手牌再决策（避免被“手牌/获得”等字样误触发）。</summary>
     private static bool DrawsOrCreatesCards(CardModel card)
     {
         try
@@ -515,10 +515,13 @@ public class CombatDecisionExecutor
             var desc = PromptTextHelper.ResolveCardDescription(card, PileType.Hand, "");
             if (string.IsNullOrWhiteSpace(desc))
                 return false;
-            if ((desc.Contains("抽", StringComparison.Ordinal) && desc.Contains("牌", StringComparison.Ordinal))
-                || (desc.Contains("手牌", StringComparison.Ordinal) && (desc.Contains("加入", StringComparison.Ordinal) || desc.Contains("添加", StringComparison.Ordinal) || desc.Contains("获得", StringComparison.Ordinal)))
-                || (desc.Contains("Draw", StringComparison.OrdinalIgnoreCase) && desc.Contains("card", StringComparison.OrdinalIgnoreCase))
-                || (desc.Contains("Add", StringComparison.OrdinalIgnoreCase) && desc.Contains("Hand", StringComparison.OrdinalIgnoreCase)))
+            if (System.Text.RegularExpressions.Regex.IsMatch(desc, @"抽\s*\d+\s*张牌|抽\s*[一二两三四五1-5]\s*张牌"))
+                return true;
+            if (System.Text.RegularExpressions.Regex.IsMatch(desc, @"(?:加入|添加|放入|生成)[^。；\n]{0,16}手牌"))
+                return true;
+            if (System.Text.RegularExpressions.Regex.IsMatch(desc, @"Draw\s+\d+\s+card", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                return true;
+            if (System.Text.RegularExpressions.Regex.IsMatch(desc, @"(?:Add|Put|Create)[^.\n]{0,24}Hand", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                 return true;
         }
         catch { }
