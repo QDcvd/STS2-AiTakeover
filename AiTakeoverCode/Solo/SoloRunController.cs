@@ -484,7 +484,11 @@ public static class SoloRunController
             return true;
 
         if (room.RoomType is not (RoomType.RestSite or RoomType.Event or RoomType.Shop or RoomType.Treasure))
-            return true;
+        {
+            // 战斗房间战斗进行中属于正常状态；Boss 战结束后的“进入下一幕/切换幕”界面
+            // 没有任何标准按钮处理，返回 false 交给 CheckRoomStallAsync 触发视觉兜底。
+            return CombatManager.Instance.IsInProgress;
+        }
 
         // The map is open, which means this room is already finished. Its proceed button stays
         // visible and enabled underneath the map, and every click re-invokes NMapScreen.Open() —
@@ -565,7 +569,9 @@ public static class SoloRunController
             var room = state?.CurrentRoom;
             if (state == null || room == null)
                 return;
-            if (room.RoomType is RoomType.Monster or RoomType.Elite or RoomType.Boss)
+            // 战斗进行中不算卡死；Boss 战结束后的幕间切换/进入下一幕界面没有标准控件，
+            // 同样需要等到 8 秒后走视觉兜底（之前这里排除了 Boss，导致二幕入口没人点）。
+            if (CombatManager.Instance.IsInProgress || CombatManager.Instance.IsOverOrEnding)
             {
                 _stallRoomKey = "";
                 return;
@@ -594,6 +600,15 @@ public static class SoloRunController
                 MainFile.Logger.Warn($"[Solo] 房间 {key} 连续 3 次视觉兜底失败，暂停 AI 等待人工处理");
                 AiFlowControl.SetManualPaused(true);
                 _stallRoomKey = "";
+                return;
+            }
+
+            // 先试不依赖模型的文字按钮（例如 Boss 战后“进入下一幕/继续”），失败再交给视觉模型。
+            if (VisionClickFallback.TryClickVisibleButtonByKeywords(
+                    $"第{state.TotalFloor}层 {room.RoomType}",
+                    "进入", "下一幕", "继续", "确认", "前进", "开始", "Enter", "Continue", "Next"))
+            {
+                _stallSinceTicks = now;
                 return;
             }
 

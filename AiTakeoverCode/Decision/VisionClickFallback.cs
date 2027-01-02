@@ -146,6 +146,59 @@ internal static class VisionClickFallback
         }
     }
 
+    /// <summary>
+    /// 不依赖模型的纯控件兜底：按关键字（进入/继续/下一幕/确认等）查找当前可见按钮并点击，
+    /// 用于 Boss 战后进入下一幕这类标准文字按钮，后端挂掉时也能推进。
+    /// </summary>
+    public static bool TryClickVisibleButtonByKeywords(string context, params string[] keywords)
+    {
+        if (Interlocked.CompareExchange(ref _inFlight, 1, 0) != 0)
+            return false;
+        try
+        {
+            return MainThread.Invoke(() =>
+            {
+                try
+                {
+                    var root = NOverlayStack.Instance?.Peek() as Node ?? NGame.Instance;
+                    if (root == null)
+                        return false;
+                    var candidates = new List<(Control Control, string Label)>();
+                    CollectButtons(root, candidates, 0);
+                    foreach (var (control, label) in candidates)
+                    {
+                        var normalized = Normalize(label);
+                        if (normalized.Length == 0)
+                            continue;
+                        foreach (var keyword in keywords)
+                        {
+                            var k = Normalize(keyword);
+                            if (k.Length == 0)
+                                continue;
+                            if (!normalized.Contains(k, StringComparison.OrdinalIgnoreCase))
+                                continue;
+                            if (IsDangerous(label))
+                                continue;
+                            ClickButton(control);
+                            MainFile.Logger.Info($"[Solo] 兜底按文字点击按钮: [{label}] ({context})");
+                            AiTakeoverManager.Instance?.AiLog.Log("AI_ACTION", $"兜底点击按钮: {label} | {context}");
+                            return true;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    MainFile.Logger.Warn($"[Solo] keyword click failed: {ex.Message}");
+                }
+                return false;
+            });
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _inFlight, 0);
+        }
+    }
+
     private static bool IsDangerous(string target)
     {
         if (string.IsNullOrWhiteSpace(target))

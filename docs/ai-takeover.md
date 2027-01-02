@@ -13,7 +13,7 @@
   `AiTakeoverManager.ControlledPlayer == null` 或已绑定到本地玩家。
 - 单人进入商店房间时由 `SoloRunController.OnRoomEntered` 触发 `SoloRoomAutomation.HandleShop`，把可购买商品带给模型决策（`DecideShopAsync`）；购物期间禁用“继续”按钮，避免未决策就被带离商店。
 - 设置页「暂停 / 继续 AI」按钮（`AiFlowControl`）在两种模式下都可用，用于人工临时收回控制权。
-- **视觉兜底点击（`Decision/VisionClickFallback.cs`）**：模组自定义事件/特殊房间等标准按钮识别不到的界面，等待 8 秒（overlay 6 秒）后截图发给支持视觉的后端（复用 `screenshot` 设置开关），让模型选择安全选项：优先按文字匹配 `NClickableControl`/`BaseButton` 点击，匹配不到再用归一化坐标合成鼠标点击；拒绝退出/放弃类目标；每条路径最多尝试 3 次，仍失败才暂停 AI 等人工处理。
+- **视觉兜底点击（`Decision/VisionClickFallback.cs`）**：模组自定义事件/特殊房间等标准按钮识别不到的界面，等待 8 秒（overlay 6 秒）后截图发给支持视觉的后端（复用 `screenshot` 设置开关），让模型选择安全选项：优先按文字匹配 `NClickableControl`/`BaseButton` 点击，匹配不到再用归一化坐标合成鼠标点击；拒绝退出/放弃类目标；每条路径最多尝试 3 次，仍失败才暂停 AI 等人工处理。触发前会先做不依赖模型的文字按钮兜底（匹配“进入/下一幕/继续/确认/前进/开始”等可见按钮），用于 Boss 战后进入下一幕这类界面；Boss 战结束后的幕间切换也会纳入房间级卡死检测（之前只检测非战斗房间）。
 - 全局快捷键（`TakeoverHotkeyNode`，默认 `F1`，设置页「切换快捷键」可改为 `F2` / `H` / `Ctrl+F1` 等，留空禁用）直接切换 `EnableAiTakeover` 并保存。
 
 ## 多人托管的工作方式（`Solo/LocalTakeoverAutopilot.cs`）
